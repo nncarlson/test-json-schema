@@ -56,6 +56,14 @@ program parameter_test
   call both('{"range":{"start":0,"end":0}}', .false., '/range/end', &
       '/properties/range/dependentSchemas/start/properties/end/minimum')
 
+  call compile('{"properties":{"a":{"contains":{"minimum":2},"minContains":1,"maxContains":1}}}')
+  call both('{"a":[1,2,0]}', .true.)
+  call both('{"a":[0,1]}', .false., '/a', '/properties/a/minContains')
+  call both('{"a":[2,3]}', .false., '/a', '/properties/a/maxContains')
+  call compile('{"properties":{"a":{"contains":{"contains":{"const":2}}}}}')
+  call both('{"a":[[1,0],[2,3]]}', .true.)
+  call both('{"a":[[1,0],[3,4]]}', .false., '/a', '/properties/a/contains')
+
   ! Programmatic parameters include kinds outside the JSON reader's defaults.
   call values%set('large', 9007199254740993_int64)
   call values%set('short', [1_int32, 2_int32])

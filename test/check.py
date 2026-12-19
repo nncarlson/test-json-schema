@@ -25,14 +25,16 @@ with tempfile.TemporaryDirectory() as directory:
     input_file = Path(directory) / "input.json"
     count = 0
     containers = ("properties", "required", "dependentRequired", "dependentSchemas",
-                  "additionalProperties", "minProperties", "maxProperties", "items", "minItems", "maxItems")
+                  "additionalProperties", "minProperties", "maxProperties", "items", "minItems", "maxItems",
+                  "contains")
     composition = ("allOf", "anyOf", "oneOf", "not", "if-then-else")
     deferred = {"patternProperties", "propertyNames"}
-    deferred_composition = {
+    deferred_groups = {
         # These conditional groups use multipleOf in their else schemas.
         ("if-then-else", "if and else without then"),
         ("if-then-else", "validate against correct branch, then vs else"),
         ("if-then-else", "non-interference across combined schemas"),
+        ("contains", "items + contains"),  # multipleOf
         ("allOf", "allOf combined with anyOf, oneOf"),  # multipleOf
         ("not", "collect annotations inside a 'not', even if collection is disabled"),
     }
@@ -48,7 +50,7 @@ with tempfile.TemporaryDirectory() as directory:
             assert version in (None, "3", "4", "6", "7", "2019", "2020")
             rule = group["schema"]
             if ((isinstance(rule, dict) and deferred.intersection(rule))
-                    or (name, group["description"]) in deferred_composition
+                    or (name, group["description"]) in deferred_groups
                     or (name == "ref" and group["description"] == "ref creates new scope when adjacent to keywords")):
                 print("Deferred:", group["description"])
                 continue
@@ -171,6 +173,24 @@ with tempfile.TemporaryDirectory() as directory:
     check(json.dumps({"properties": props}), json.dumps({k: [{"i": int(k)}] for k in props}), 0)
     check(json.dumps({"properties": props}), '{"39":[{"i":0}]}', 1,
           "invalid/const", "/properties/39/items/const", "/39/0")
+
+    # Match limits are checked at compilation even without contains.
+    check('{"contains":[]}', '[]', 2, 'schema/form', '/contains')
+    for key in ("minContains", "maxContains"):
+        for invalid in (-1, 1.5, False, "1"):
+            check(json.dumps({key: invalid}), "[]", 2, "schema/size", "/" + key)
+    check('{"contains":{"$ref":"#/missing"}}', '[]', 2, 'reference/unresolved', '/contains/$ref')
+    check('{"contains":true,"maxContains":0}', '[]', 1, 'invalid/contains', '/contains')
+    check('{"contains":true,"minContains":1e30}', '[1]', 1, 'invalid/minContains', '/minContains')
+    rule = '{"prefixItems":[true],"items":{"type":"integer"},"contains":{"const":1},"minContains":2,"maxContains":2}'
+    check(rule, '[1,0,1]', 0)
+    check(rule, '[1,1,false]', 1, 'invalid/type', '/items/type', '/2')
+    check(rule, '[1,2,3]', 1, 'invalid/minContains', '/minContains')
+    check(rule, '[1,1,1]', 1, 'invalid/maxContains', '/maxContains')
+    check('{"items":{"contains":{"type":"number"}}}', '[[1],["x"]]', 1, 'invalid/contains', '/items/contains', '/1')
+    check('{"contains":{"$ref":"#"}}', '[[true]]', 0)
+    check('{"contains":{"if":{"type":"string"},"then":{"$ref":"#/contains"}}}',
+          '[1,"x"]', 2, 'runtime/cycle', '/contains/then/$ref')
 
     # Dependency triggers are exact names. Their values can even be null.
     for schema, code, pointer in [

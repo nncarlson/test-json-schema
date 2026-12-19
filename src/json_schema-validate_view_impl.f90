@@ -417,7 +417,7 @@ contains
     type(validation_result), intent(inout) :: result
 
     type(number) :: n
-    character(:), allocatable :: key
+    character(:), allocatable :: key, detail
 
     n = number(integral_storage=.true., i=count)
     if (allocated(limits%lower)) then
@@ -427,8 +427,9 @@ contains
       if (compare(n, limits%upper) > 0) key = 'max'//suffix
     end if
     if (allocated(key)) then
-      result%error = diagnostic('invalid', key, source, location//'/'//key, path, &
-          'Size outside bounds')
+      detail = 'Size outside bounds'
+      if (suffix == 'Contains') detail = 'Number of matching items outside bounds'
+      result%error = diagnostic('invalid', key, source, location//'/'//key, path, detail)
     end if
 
   end subroutine check_size
@@ -507,25 +508,48 @@ contains
     class(child_iterator), allocatable, target :: it
     class(instance_view), pointer :: item
     integer :: child, prefix_size
-    integer(int64) :: count
+    integer(int64) :: count, matched
+    type(validation_result) :: candidate
+    character(:), allocatable :: item_path
 
     associate (arr => node%array, source => rules%resources(node%resource_id)%source)
       prefix_size = 0
       if (allocated(arr%prefix)) prefix_size = size(arr%prefix)
       count = 0
+      matched = 0
       call value%begin(it)
       do while (.not.it%at_end())
         child = arr%items
         if (count < prefix_size) child = arr%prefix(count+1)
-        if (child /= 0) then
+        if (child /= 0 .or. arr%contains /= 0) then
           item => it%value()
-          call evaluate(rules, child, item, path//index_token(count), result)
+          item_path = path//index_token(count)
+        end if
+        if (child /= 0) then
+          call evaluate(rules, child, item, item_path, result)
           if (allocated(result%error)) return
+        end if
+        if (arr%contains /= 0) then
+          ! A nonmatching item is ordinary. Only an evaluation failure
+          ! prevents us from determining the number of matches.
+          call evaluate(rules, arr%contains, item, item_path, candidate)
+          if (candidate%failed()) then
+            result = candidate
+            return
+          end if
+          if (candidate%valid) matched = matched+1
         end if
         count = count + 1
         call it%next
       end do
       call check_size(arr%limits, count, 'Items', source, node%pointer, path, result)
+      if (allocated(result%error) .or. arr%contains == 0) return
+      if (matched == 0 .and. .not.allocated(arr%match_limits%lower)) then
+        result%error = diagnostic('invalid', 'contains', source, node%pointer//'/contains', path, &
+            'No array item matched the schema')
+        return
+      end if
+      call check_size(arr%match_limits, matched, 'Contains', source, node%pointer, path, result)
     end associate
 
   end subroutine evaluate_array

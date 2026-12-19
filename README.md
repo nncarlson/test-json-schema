@@ -25,6 +25,8 @@ Draft 2020-12 keywords. All applicable assertions must pass.
 - For arrays, `prefixItems` gives a schema for each initial position.
   `items` covers remaining positions, or every position when the prefix
   is absent. Use `minItems` and `maxItems` to constrain length.
+  `contains` tests every element against a subschema. `minContains` and
+  `maxContains` constrain the number of matches.
 
 These object and array rules apply recursively. Use `type` to require the
 corresponding container. Size bounds must be nonnegative integers.
@@ -32,6 +34,25 @@ corresponding container. Size bounds must be nonnegative integers.
 Numeric comparisons preserve the distinction between adjacent int64 values
 even beyond 2^53. They operate on the DOM's int64 and real64 values.
 Decimal rounding during parsing can affect equality and bounds.
+
+## Array containment
+
+This schema requires exactly one positive number in an array of numbers.
+
+```json
+{
+  "type": "array",
+  "items": { "type": "number" },
+  "contains": { "exclusiveMinimum": 0 },
+  "minContains": 1,
+  "maxContains": 1
+}
+```
+
+By default, `contains` requires at least one match with no upper bound.
+Set both bounds to zero to forbid matches. Without `contains`, neither
+bound affects validation. Elements covered by `prefixItems` count too.
+Match-count failures point to the array as a whole.
 
 ## Object dependencies
 

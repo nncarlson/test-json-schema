@@ -53,7 +53,9 @@ compiled_schema                         (public)
 │       ├── array        : array_rules  [allocatable]
 │       │   ├── limits      : size_rules
 │       │   ├── prefix(:)   : integer     [allocatable] ──► nodes(:)
-│       │   └── items       : integer ────────────────────► nodes(:)
+│       │   ├── items       : integer ────────────────────► nodes(:)
+│       │   ├── contains    : integer ────────────────────► nodes(:)
+│       │   └── match_limits : size_rules
 │       ├── dependent_schemas : schema_map [allocatable]
 │       │   ├── names(:)    : member_name [allocatable]
 │       │   └── children(:) : integer     [allocatable] ──► nodes(:)
@@ -135,8 +137,9 @@ to every child whose name is present, retaining the current instance path
 and cycle detection state. The `dependent_required` entries hold only names.
 They introduce no graph edges.
 
-For arrays, `prefix(j)` applies at JSON
-index `j-1`. Both rule groups and the string length assertions use
+For arrays, `prefix(j)` applies at JSON index `j-1`. The `contains` edge
+applies independently to every element. Its `match_limits` count successful
+evaluations of that subschema. Both rule groups and the string length assertions use
 `size_rules` with optional lower and upper bounds of type `number`.
 The evaluator counts members, elements or Unicode code points according
 to the instance type.

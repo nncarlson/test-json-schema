@@ -102,6 +102,11 @@ module json_schema
     ! items applies after the prefix, or to every element if it is absent.
     integer, allocatable :: prefix(:)  ! indices into graph%nodes
     integer :: items = 0               ! index into graph%nodes, 0 means keyword is absent
+
+    ! "contains" independently tests every element, including the prefix.
+    ! Its limits count matches and apply only when "contains" is present.
+    integer :: contains = 0  ! index into graph%nodes, 0 means keyword is absent
+    type(size_rules) :: match_limits
   end type
 
   ! Composition applies several schemas to the same instance. A group
@@ -635,7 +640,7 @@ contains
         case ('properties!', 'required!', 'dependentRequired!', 'additionalProperties!', 'minProperties!', 'maxProperties!')
           if (.not.allocated(node%object)) allocate(node%object)
           call compile_object(key, it%value(), node%object, builder, source, path, errmsg)
-        case ('items!', 'prefixItems!', 'minItems!', 'maxItems!')
+        case ('items!', 'prefixItems!', 'minItems!', 'maxItems!', 'contains!', 'minContains!', 'maxContains!')
           if (.not.allocated(node%array)) allocate(node%array)
           call compile_array(key, it%value(), node%array, builder, source, path, errmsg)
         case ('const!')
@@ -1026,6 +1031,10 @@ contains
       call compile_list(value, arr%prefix, builder, source, path, key, errmsg)
     case ('items')
       call compile_node(value, builder, source, path, arr%items, errmsg)
+    case ('contains')
+      call compile_node(value, builder, source, path, arr%contains, errmsg)
+    case ('minContains','maxContains')
+      call compile_limit(value, arr%match_limits, key, source, path, errmsg)
     case default
       call compile_limit(value, arr%limits, key, source, path, errmsg)
     end select
