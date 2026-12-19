@@ -68,15 +68,29 @@ module json_schema
     type(number), allocatable :: lower, upper
   end type
 
+  ! Both "properties" and "dependentSchemas" map names(j) to children(j).
+  ! The keyword determines whether the child sees a member or the whole object.
+  type schema_map
+    type(member_name), allocatable :: names(:)
+    integer, allocatable :: children(:)  ! indices into graph%nodes
+  end type
+
+  ! Each entry of "dependentRequired" is a conditional list of names.
+  ! Presence of the trigger alone activates it, regardless of its value.
+  type required_dependency
+    character(:), allocatable :: trigger
+    type(member_name), allocatable :: required(:)
+  end type
+
   type object_rules
     ! Assertions on the object. A required name need not occur in properties.
     type(size_rules) :: limits
     type(member_name), allocatable :: required(:)
+    type(required_dependency), allocatable :: dependent_required(:)
 
-    ! Applicators on member values. properties maps names(j) to children(j).
-    ! additionalProperties applies to the remaining members.
-    type(member_name), allocatable :: names(:)
-    integer, allocatable :: children(:)  ! indices into graph%nodes
+    ! Applicators on member values. additionalProperties applies to the
+    ! members absent from the properties map.
+    type(schema_map) :: properties
     integer :: additional = 0            ! index into graph%nodes, 0 means keyword is absent
   end type
 
@@ -150,7 +164,9 @@ module json_schema
     type(object_rules), allocatable :: object
     type(array_rules), allocatable :: array
 
-    ! Applicators on the current instance, independent of its type.
+    ! Applicators on the current instance. Only dependentSchemas is
+    ! restricted to objects. Its edges share the current cycle check.
+    type(schema_map), allocatable :: dependent_schemas
     type(composition_rules), allocatable :: composition
     type(conditional_rules), allocatable :: conditional
     type(reference_rule), allocatable :: reference
@@ -613,7 +629,10 @@ contains
         case ('minLength!', 'maxLength!')
           if (.not.allocated(node%string_length)) allocate(node%string_length)
           call compile_limit(it%value(), node%string_length, key, source, path, errmsg)
-        case ('properties!', 'required!', 'additionalProperties!', 'minProperties!', 'maxProperties!')
+        case ('dependentSchemas!')
+          allocate(node%dependent_schemas)
+          call compile_schema_map(it%value(), node%dependent_schemas, builder, key, source, path, errmsg)
+        case ('properties!', 'required!', 'dependentRequired!', 'additionalProperties!', 'minProperties!', 'maxProperties!')
           if (.not.allocated(node%object)) allocate(node%object)
           call compile_object(key, it%value(), node%object, builder, source, path, errmsg)
         case ('items!', 'prefixItems!', 'minItems!', 'maxItems!')
@@ -835,6 +854,85 @@ contains
   end subroutine compile_limit
 
 
+  integer function object_size(value) result(n)
+    type(json_object), intent(in) :: value
+    type(json_object_iterator) :: it
+
+    n = 0
+    it = json_object_iterator(value)
+    do while (.not.it%at_end())
+      n = n+1
+      call it%next
+    end do
+  end function object_size
+
+
+  recursive subroutine compile_schema_map(value, map, builder, key, source, path, errmsg)
+    class(json_value), intent(in) :: value
+    type(schema_map), intent(out) :: map
+    type(graph), intent(inout) :: builder
+    character(*), intent(in) :: key, source, path
+    character(:), allocatable, intent(out) :: errmsg
+
+    integer :: j, n
+    type(json_object_iterator) :: it
+    character(:), allocatable :: location
+
+    select type (value)
+    type is (json_object)
+      n = object_size(value)
+      allocate(map%names(n), map%children(n))
+      it = json_object_iterator(value)
+      do j=1,n
+        map%names(j)%text = it%name()
+        location = path//token(map%names(j)%text)
+        call compile_node(it%value(), builder, source, location, map%children(j), errmsg)
+        if (allocated(errmsg)) return
+        call it%next
+      end do
+    class default
+      errmsg = compilation_error('schema/'//key, source, path, 'Expected an object of schemas')
+    end select
+  end subroutine compile_schema_map
+
+
+  ! "required" and each entry of "dependentRequired" accept an array
+  ! of distinct strings. An empty array imposes no requirements.
+  subroutine compile_required(value, required, key, source, path, errmsg)
+    class(json_value), intent(in) :: value
+    type(member_name), allocatable, intent(out) :: required(:)
+    character(*), intent(in) :: key, source, path
+    character(:), allocatable, intent(out) :: errmsg
+
+    type(json_array_iterator) :: it
+    integer :: j
+    character(:), allocatable :: location
+
+    select type (value)
+    type is (json_array)
+      allocate(required(array_size(value)))
+      it = json_array_iterator(value)
+      do j=1,size(required)
+        location = path//index_token(int(j-1,int64))
+        select type (name => it%value())
+        type is (json_string)
+          if (lookup(required(:j-1), name%value) /= 0) then
+            errmsg = compilation_error('schema/duplicate', source, location, 'Duplicate required name')
+            return
+          end if
+          required(j)%text = name%value
+        class default
+          errmsg = compilation_error('schema/'//key, source, location, 'Expected a property name')
+          return
+        end select
+        call it%next
+      end do
+    class default
+      errmsg = compilation_error('schema/'//key, source, path, 'Expected an array of names')
+    end select
+  end subroutine compile_required
+
+
   recursive subroutine compile_object(key, value, obj, builder, source, path, errmsg)
 
     character(*), intent(in) :: key, source, path
@@ -845,54 +943,31 @@ contains
 
     integer :: j
     type(json_object_iterator) :: prop
-    type(json_array_iterator) :: it
     character(:), allocatable :: location
 
     select case (key)
     case ('properties')
+      call compile_schema_map(value, obj%properties, builder, key, source, path, errmsg)
+
+    case ('required')
+      call compile_required(value, obj%required, key, source, path, errmsg)
+
+    case ('dependentRequired')
       select type (value)
       type is (json_object)
+        allocate(obj%dependent_required(object_size(value)))
         prop = json_object_iterator(value)
-        j = 0
-        do while (.not.prop%at_end())
-          j = j+1
-          call prop%next
-        end do
-        allocate(obj%names(j), obj%children(j))
-        prop = json_object_iterator(value)
-        do j=1, size(obj%names)
-          obj%names(j)%text = prop%name()
-          location = path//token(obj%names(j)%text)
-          call compile_node(prop%value(), builder, source, location, obj%children(j), errmsg)
+        do j=1,size(obj%dependent_required)
+          associate (dep => obj%dependent_required(j))
+            dep%trigger = prop%name()
+            location = path//token(dep%trigger)
+            call compile_required(prop%value(), dep%required, key, source, location, errmsg)
+          end associate
           if (allocated(errmsg)) return
           call prop%next
         end do
       class default
-        errmsg = compilation_error('schema/properties', source, path, 'Expected an object of schemas')
-      end select
-
-    case ('required')
-      select type (value)
-      type is (json_array)
-        allocate(obj%required(array_size(value)))
-        it = json_array_iterator(value)
-        do j=1, size(obj%required)
-          location = path//index_token(int(j-1,int64))
-          select type (name => it%value())
-          type is (json_string)
-            if (lookup(obj%required(:j-1), name%value) /= 0) then
-              errmsg = compilation_error('schema/duplicate', source, location, 'Duplicate required name')
-              return
-            end if
-            obj%required(j)%text = name%value
-          class default
-            errmsg = compilation_error('schema/required', source, location, 'Expected a property name')
-            return
-          end select
-          call it%next
-        end do
-      class default
-        errmsg = compilation_error('schema/required', source, path, 'Expected an array of names')
+        errmsg = compilation_error('schema/dependentRequired', source, path, 'Expected an object of name arrays')
       end select
 
     case ('additionalProperties')

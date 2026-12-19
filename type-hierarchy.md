@@ -43,13 +43,20 @@ compiled_schema                         (public)
 │       ├── object       : object_rules [allocatable]
 │       │   ├── limits      : size_rules
 │       │   ├── required(:) : member_name [allocatable]
-│       │   ├── names(:)    : member_name [allocatable]
-│       │   ├── children(:) : integer     [allocatable] ──► nodes(:)
+│       │   ├── dependent_required(:) : required_dependency [allocatable]
+│       │   │   ├── trigger : character(:)
+│       │   │   └── required(:) : member_name [allocatable]
+│       │   ├── properties  : schema_map
+│       │   │   ├── names(:)    : member_name [allocatable]
+│       │   │   └── children(:) : integer     [allocatable] ──► nodes(:)
 │       │   └── additional  : integer ────────────────────► nodes(:)
 │       ├── array        : array_rules  [allocatable]
 │       │   ├── limits      : size_rules
 │       │   ├── prefix(:)   : integer     [allocatable] ──► nodes(:)
 │       │   └── items       : integer ────────────────────► nodes(:)
+│       ├── dependent_schemas : schema_map [allocatable]
+│       │   ├── names(:)    : member_name [allocatable]
+│       │   └── children(:) : integer     [allocatable] ──► nodes(:)
 │       ├── composition  : composition_rules [allocatable]
 │       │   ├── groups(3)   : branch_group
 │       │   │   └── children(:) : integer [allocatable] ──► nodes(:)
@@ -121,8 +128,14 @@ the following tree with the sample's keyword order.
  └── additionalProperties ─────────► [6] false
 ```
 
-Each `member_name` holds a deferred-length string. In an object rule,
-`names(j)` selects `children(j)`. For arrays, `prefix(j)` applies at JSON
+Each `member_name` holds a deferred-length string. In a `schema_map`,
+`names(j)` selects `children(j)`. The `properties` map sends each member
+value to its child. The `dependent_schemas` map sends the entire object
+to every child whose name is present, retaining the current instance path
+and cycle detection state. The `dependent_required` entries hold only names.
+They introduce no graph edges.
+
+For arrays, `prefix(j)` applies at JSON
 index `j-1`. Both rule groups and the string length assertions use
 `size_rules` with optional lower and upper bounds of type `number`.
 The evaluator counts members, elements or Unicode code points according

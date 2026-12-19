@@ -64,4 +64,22 @@ program registry_test
   call schema%validate(doc,result)
   if (result%valid) error stop 23
   if (index(result%message(),'https://example.org/b#') == 0 .or. index(result%message(),'instance#/0/a/0') /= 1) error stop 24
+  ! Registration copies both name lists and schema links. Dependencies
+  ! must still work after the registry has been released.
+  call registry%register('root', '{"dependentRequired":{"x":["y"]},'// &
+      '"dependentSchemas":{"x":{"$ref":"positive"}}}', error)
+  if (allocated(error)) error stop 28
+  call registry%register('positive','{"properties":{"y":{"minimum":1}}}',error)
+  if (allocated(error)) error stop 29
+  call schema%from_registry(registry,'root',error)
+  if (allocated(error)) error stop 30
+  registry = schema_registry()
+  call json_from_string('{"x":true}',doc,stat,msg)
+  if (stat /= 0) error stop 31
+  call schema%validate(doc,result)
+  if (index(result%message(),'root#/dependentRequired/x ') == 0) error stop 32
+  call json_from_string('{"x":true,"y":0}',doc,stat,msg)
+  if (stat /= 0) error stop 33
+  call schema%validate(doc,result)
+  if (index(result%message(),'positive#/properties/y/minimum ') == 0) error stop 34
 end program

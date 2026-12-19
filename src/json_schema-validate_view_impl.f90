@@ -93,7 +93,7 @@ contains
 
     associate (node => rules%nodes(id))
       if (.not.allocated(node%reference) .and. .not.allocated(node%composition) .and. &
-          .not.allocated(node%conditional)) then
+          .not.allocated(node%conditional) .and. .not.allocated(node%dependent_schemas)) then
         call evaluate_local(rules, id, value, path, result)
         return
       end if
@@ -115,14 +115,14 @@ contains
     logical, intent(inout) :: active(:)
     type(validation_result), intent(out) :: result
 
-    integer :: current, previous
+    integer :: current, previous, j
 
     ! A reference can enter a branch directly, then lead back to the
     ! enclosing group. In that case a branch edge closes the cycle.
     if (active(id)) then
       associate (node => rules%nodes(id))
         result%error = diagnostic('runtime', 'cycle', rules%resources(node%resource_id)%source, &
-            node%pointer, path, 'Composition cycle at the same instance location')
+            node%pointer, path, 'Schema cycle at the same instance location')
       end associate
       return
     end if
@@ -133,6 +133,18 @@ contains
       call evaluate_local(rules, current, value, path, result)
       if (.not.result%valid) exit
       associate (node => rules%nodes(current))
+        ! All triggered schemas apply to this object at its current path.
+        ! A dependency does not claim the trigger for additionalProperties.
+        if (value%tag == object_tag .and. allocated(node%dependent_schemas)) then
+          associate (map => node%dependent_schemas)
+            do j=1,size(map%names)
+              if (.not.value%mapped(map%names(j)%text)) cycle
+              call evaluate_same(rules, map%children(j), value, path, active, result)
+              if (.not.result%valid) exit
+            end do
+          end associate
+          if (.not.result%valid) exit
+        end if
         if (allocated(node%composition)) then
           call evaluate_composition(rules, node, value, path, active, result)
           if (.not.result%valid) exit
@@ -431,7 +443,7 @@ contains
 
     class(child_iterator), allocatable, target :: it
     class(instance_view), pointer :: item
-    integer :: j, child
+    integer :: j, k, child
     integer(int64) :: count
     character(:), allocatable :: key
 
@@ -446,14 +458,29 @@ contains
           end if
         end do
       end if
+      if (allocated(obj%dependent_required)) then
+        do j=1,size(obj%dependent_required)
+          associate (dep => obj%dependent_required(j))
+            if (.not.value%mapped(dep%trigger)) cycle
+            do k=1,size(dep%required)
+              key = dep%required(k)%text
+              if (value%mapped(key)) cycle
+              result%error = diagnostic('invalid', 'dependentRequired', source, &
+                  node%pointer//'/dependentRequired'//token(dep%trigger), path, &
+                  'Property "'//dep%trigger//'" requires property "'//key//'"')
+              return
+            end do
+          end associate
+        end do
+      end if
       count = 0
       call value%begin(it)
       do while (.not.it%at_end())
         key = it%name()
         child = obj%additional
-        if (allocated(obj%names)) then
-          j = lookup(obj%names, key)
-          if (j /= 0) child = obj%children(j)
+        if (allocated(obj%properties%names)) then
+          j = lookup(obj%properties%names, key)
+          if (j /= 0) child = obj%properties%children(j)
         end if
         if (child /= 0) then
           item => it%value()

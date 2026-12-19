@@ -47,6 +47,15 @@ program parameter_test
   call both('{"y":3}', .true.)
   call both('{}', .false., '', '/else/required')
 
+  ! Both dependencies inspect the containing sublist when "start" exists.
+  call compile('{"properties":{"range":{"dependentRequired":{"start":["end"]},'// &
+      '"dependentSchemas":{"start":{"properties":{"end":{"minimum":1}}}}}}}')
+  call both('{"range":{"end":0}}', .true.)
+  call both('{"range":{"start":0,"end":2}}', .true.)
+  call both('{"range":{"start":0}}', .false., '/range', '/properties/range/dependentRequired/start')
+  call both('{"range":{"start":0,"end":0}}', .false., '/range/end', &
+      '/properties/range/dependentSchemas/start/properties/end/minimum')
+
   ! Programmatic parameters include kinds outside the JSON reader's defaults.
   call values%set('large', 9007199254740993_int64)
   call values%set('short', [1_int32, 2_int32])

@@ -24,10 +24,10 @@ with tempfile.TemporaryDirectory() as directory:
     schema_file = Path(directory) / "schema.json"
     input_file = Path(directory) / "input.json"
     count = 0
-    containers = ("properties", "required", "additionalProperties", "minProperties",
-                  "maxProperties", "items", "minItems", "maxItems")
+    containers = ("properties", "required", "dependentRequired", "dependentSchemas",
+                  "additionalProperties", "minProperties", "maxProperties", "items", "minItems", "maxItems")
     composition = ("allOf", "anyOf", "oneOf", "not", "if-then-else")
-    deferred = {"patternProperties", "propertyNames", "dependentSchemas"}
+    deferred = {"patternProperties", "propertyNames"}
     deferred_composition = {
         # These conditional groups use multipleOf in their else schemas.
         ("if-then-else", "if and else without then"),
@@ -42,7 +42,8 @@ with tempfile.TemporaryDirectory() as directory:
         fixture = Path(__file__).parent / "official" / (name + ".json")
         for group in json.loads(fixture.read_text())["tests"]:
             version = group.get("compatibility")
-            if version in ("=3", "=2019", "<=3", "3,<=4", "<=7", "<=2019", "4,<=2019", "6,<=2019"):
+            if version in ("=3", "=2019", "<=3", "3,<=4", "3,<=7", "4,<=7", "6,<=7",
+                           "<=7", "<=2019", "4,<=2019", "6,<=2019"):
                 continue
             assert version in (None, "3", "4", "6", "7", "2019", "2020")
             rule = group["schema"]
@@ -170,6 +171,32 @@ with tempfile.TemporaryDirectory() as directory:
     check(json.dumps({"properties": props}), json.dumps({k: [{"i": int(k)}] for k in props}), 0)
     check(json.dumps({"properties": props}), '{"39":[{"i":0}]}', 1,
           "invalid/const", "/properties/39/items/const", "/39/0")
+
+    # Dependency triggers are exact names. Their values can even be null.
+    for schema, code, pointer in [
+        ({"dependentRequired": []}, "schema/dependentRequired", "/dependentRequired"),
+        ({"dependentRequired": {"a": "b"}}, "schema/dependentRequired", "/dependentRequired/a"),
+        ({"dependentRequired": {"a/~": ["b", 2]}}, "schema/dependentRequired", "/dependentRequired/a~1~0/1"),
+        ({"dependentRequired": {"": ["b", "b"]}}, "schema/duplicate", "/dependentRequired//1"),
+        ({"dependentSchemas": False}, "schema/dependentSchemas", "/dependentSchemas"),
+        ({"dependentSchemas": {"a/~": 0}}, "schema/form", "/dependentSchemas/a~1~0"),
+        ({"dependentSchemas": {"x": {"$ref": "#/missing"}}}, "reference/unresolved", "/dependentSchemas/x/$ref"),
+    ]:
+        check(json.dumps(schema), "{}", 2, code, pointer)
+    dep = '{"items":{"dependentRequired":{"a/~ ":["b","b "]}}}'
+    check(dep, '[{"a/~":null},{"a/~ ":0,"b":false,"b ":null}]', 0)
+    check(dep, '[{},{"a/~ ":null,"b":1}]', 1, 'invalid/dependentRequired', '/items/dependentRequired/a~1~0 ', '/1')
+    check('{"dependentSchemas":{"a/~":false}}', '{"a/~":null}', 1, 'invalid/false', '/dependentSchemas/a~1~0')
+    check('{"dependentSchemas":{"a":true,"b":false}}', '{"a":1,"b":0}', 1, 'invalid/false', '/dependentSchemas/b')
+    check('{"dependentRequired":{},"dependentSchemas":{}}', '{}', 0)
+    check('{"$ref":"#/dependentSchemas/a","dependentSchemas":{"a":{"required":["b"]}}}',
+          '{}', 1, 'invalid/required', '/dependentSchemas/a/required')
+    dep = '{"dependentSchemas":{"a":{"$ref":"#"}}}'
+    check(dep, '{}', 0)
+    check(dep, '{"a":1}', 2, 'runtime/cycle', '/dependentSchemas/a/$ref')
+    dep = '{"type":"object","dependentSchemas":{"child":{"properties":{"child":{"$ref":"#"}}}}}'
+    check(dep, '{"child":{"child":{}}}', 0)
+    check(dep, '{"child":{"child":false}}', 1, 'invalid/type', '/type', '/child/child')
 
     # All three keywords take schemas even when a branch is unreachable.
     for key in ("if", "then", "else"):

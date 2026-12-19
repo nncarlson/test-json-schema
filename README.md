@@ -20,7 +20,8 @@ Draft 2020-12 keywords. All applicable assertions must pass.
 - For objects, `properties` validates named members when present.
   `required` lists mandatory names. `additionalProperties` applies a schema
   to all other members, with `false` rejecting them. `minProperties` and
-  `maxProperties` count all members.
+  `maxProperties` count all members. `dependentRequired` and
+  `dependentSchemas` impose rules when particular members are present.
 - For arrays, `prefixItems` gives a schema for each initial position.
   `items` covers remaining positions, or every position when the prefix
   is absent. Use `minItems` and `maxItems` to constrain length.
@@ -31,6 +32,26 @@ corresponding container. Size bounds must be nonnegative integers.
 Numeric comparisons preserve the distinction between adjacent int64 values
 even beyond 2^53. They operate on the DOM's int64 and real64 values.
 Decimal rounding during parsing can affect equality and bounds.
+
+## Object dependencies
+
+In this example, supplying a start time requires an end time.
+When both are present, the end time must be a positive number.
+
+```json
+{
+  "dependentRequired": { "start": ["end"] },
+  "dependentSchemas": {
+    "start": { "properties": { "end": { "type": "number", "exclusiveMinimum": 0 } } }
+  }
+}
+```
+
+Each present property activates its own dependencies, even if its value
+is `null`. The dependency is one-way. Each list in `dependentRequired`
+contains distinct property names and may be empty. Each schema in
+`dependentSchemas` applies to the entire object. Neither keyword declares
+a property for the purposes of `additionalProperties`. Both ignore nonobjects.
 
 ## Composition
 
