@@ -1,11 +1,20 @@
 ! Numeric comparisons and owned JSON values for equality assertions.
 module schema_operands
   use iso_fortran_env, only: int64, real64
+  use ieee_arithmetic, only: ieee_is_finite
   use json
   use schema_instance
   implicit none
   private
   public :: get_number, compare, operand, capture, equal, contains_value, find_duplicate
+  public :: integer_factors, factor_integer, divisible
+
+  ! A nonzero integer is odd * 2**twos. The odd factor fits in int64
+  ! even when the original integer is stored as a very large binary64.
+  type integer_factors
+    integer(int64) :: odd = 0
+    integer :: twos = 0
+  end type
 
   ! Keep hash arithmetic within int64 even when multiplying two residues.
   integer(int64), parameter :: modulus = 2147483647_int64
@@ -39,6 +48,43 @@ contains
       get_number = .false.
     end select
   end function
+
+  ! Extract the signed significand before converting a real to int64.
+  ! Removing its trailing zero bits leaves a negative exponent exactly
+  ! when the stored value has a fractional part.
+  logical function factor_integer(n, factors) result(ok)
+    type(number), intent(in) :: n
+    type(integer_factors), intent(out) :: factors
+    integer(int64) :: significand
+    integer :: zeros
+
+    ok = .false.
+    if (n%integral_storage) then
+      significand = n%i
+    else
+      if (.not.ieee_is_finite(n%r)) return
+      significand = int(scale(fraction(n%r),digits(n%r)),int64)
+      factors%twos = exponent(n%r) - digits(n%r)
+    end if
+    if (significand == 0) then
+      factors%twos = 0
+    else
+      zeros = trailz(significand)
+      factors%odd = shifta(significand,zeros)
+      factors%twos = factors%twos + zeros
+    end if
+    ok = factors%twos >= 0
+  end function factor_integer
+
+  logical function divisible(n, divisor) result(ok)
+    type(number), intent(in) :: n
+    type(integer_factors), intent(in) :: divisor
+    type(integer_factors) :: value
+
+    ok = factor_integer(n,value)
+    if (.not.ok .or. value%odd == 0) return
+    ok = value%twos >= divisor%twos .and. mod(value%odd,divisor%odd) == 0
+  end function divisible
 
   ! Return the sign of a-b without subtracting or rounding large integers.
   integer function compare(a,b) result(order)

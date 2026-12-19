@@ -36,7 +36,8 @@ compiled_schema                         (public)
 │       ├── allowed(:)   : logical      [allocatable]
 │       ├── numeric      : numeric_rules [allocatable]
 │       │   ├── present(4) : logical
-│       │   └── bound(4)   : number
+│       │   ├── bound(4)   : number
+│       │   └── divisor    : integer_factors [allocatable]
 │       ├── string_length : size_rules  [allocatable]
 │       ├── constant     : operand      [allocatable]
 │       ├── choices      : operand      [allocatable]
@@ -188,6 +189,13 @@ links the item schema back to the root for each successive array element.
 Each numeric bound has a presence flag and a `number` that retains the
 DOM's integer or real representation. The four slots correspond to
 `minimum`, `maximum`, `exclusiveMinimum` and `exclusiveMaximum`.
+
+For `multipleOf`, compilation factors the positive integer divisor into
+an odd part and a power of two. Zero is always a multiple. For any other
+integer, the evaluator checks that its odd part is divisible by the
+divisor's odd part and that it has at least as many factors of two.
+For example, 24 and 12 have the same odd part, 3, with three and two
+factors of two respectively. The test uses no floating-point division.
 
 [schema_instance.F90](src/schema_instance.F90) defines the shared
 `number` representation. [schema_operands.f90](src/schema_operands.f90)

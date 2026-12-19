@@ -30,16 +30,10 @@ with tempfile.TemporaryDirectory() as directory:
     composition = ("allOf", "anyOf", "oneOf", "not", "if-then-else")
     deferred = {"patternProperties", "propertyNames"}
     deferred_groups = {
-        # These conditional groups use multipleOf in their else schemas.
-        ("if-then-else", "if and else without then"),
-        ("if-then-else", "validate against correct branch, then vs else"),
-        ("if-then-else", "non-interference across combined schemas"),
-        ("contains", "items + contains"),  # multipleOf
-        ("allOf", "allOf combined with anyOf, oneOf"),  # multipleOf
         ("not", "collect annotations inside a 'not', even if collection is disabled"),
     }
     resources = ("ref", "id", "anchor")
-    scalar = ("boolean_schema", "type", "minimum", "maximum", "const", "enum", "minLength", "maxLength")
+    scalar = ("boolean_schema", "type", "minimum", "maximum", "multipleOf", "const", "enum", "minLength", "maxLength")
     for name in (*scalar, *resources, *containers, *composition):
         fixture = Path(__file__).parent / "official" / (name + ".json")
         for group in json.loads(fixture.read_text())["tests"]:
@@ -49,6 +43,11 @@ with tempfile.TemporaryDirectory() as directory:
                 continue
             assert version in (None, "3", "4", "6", "7", "2019", "2020")
             rule = group["schema"]
+            if name == "multipleOf" and not float(rule["multipleOf"]).is_integer():
+                # The official verdicts assume support for nonintegral divisors.
+                check(json.dumps(rule), "null", 2, "unsupported/multipleOf", "/multipleOf")
+                print("Deferred:", group["description"])
+                continue
             if ((isinstance(rule, dict) and deferred.intersection(rule))
                     or (name, group["description"]) in deferred_groups
                     or (name == "ref" and group["description"] == "ref creates new scope when adjacent to keywords")):
@@ -89,7 +88,12 @@ with tempfile.TemporaryDirectory() as directory:
         ({"type": False}, "schema/type_name", "/type"),
         ({"type": ["null", {}]}, "schema/type_name", "/type/1"),
         ({"type": ["number", "number"]}, "schema/duplicate", "/type/1"),
-        ({"multipleOf": 3}, "unsupported/keyword", "/multipleOf"),
+        ({"multipleOf": 0}, "schema/multipleOf", "/multipleOf"),
+        ({"multipleOf": -0.0}, "schema/multipleOf", "/multipleOf"),
+        ({"multipleOf": -1.5}, "schema/multipleOf", "/multipleOf"),
+        ({"multipleOf": True}, "schema/multipleOf", "/multipleOf"),
+        ({"multipleOf": "3"}, "schema/multipleOf", "/multipleOf"),
+        ({"items": {"multipleOf": 0.5}}, "unsupported/multipleOf", "/items/multipleOf"),
         ({"enum": {}}, "schema/enum", "/enum"),
         ({"x/~": True}, "unsupported/keyword", "/x~1~0"),
         ({"type ": "string"}, "unsupported/keyword", "/type "),
@@ -101,6 +105,22 @@ with tempfile.TemporaryDirectory() as directory:
     check("{", "null", 2, "read/json")
     check("true", "[", 2, "read/json")
     check("{}", "false", 0)
+    # Divisibility is exact for the stored int64 or integer-valued real64.
+    for divisor, valid, invalid in [
+        ("6.0", ["0", "-0.0", "-12", "18.0", "6e1", "false", "null", "[]"], ["-9", "4.5", "6.000000000000001"]),
+        ("2", ["-9223372036854775808", "1e308"], ["9007199254740993", "9223372036854775807"]),
+        ("3", ["9007199254740993", "9007199254740990.0"], ["9007199254740992", "9007199254740994.0"]),
+        ("9007199254740993", ["9007199254740993"], ["9007199254740992.0"]),
+        ("9223372036854775808.0", ["-9223372036854775808", "18446744073709551616.0"], ["9223372036854775807"]),
+        ("1e100", ["0", "1e100", "-2e100"], ["1", "1.5e100"]),
+    ]:
+        schema = '{"multipleOf":' + divisor + '}'
+        for data in valid:
+            check(schema, data, 0)
+        for data in invalid:
+            check(schema, data, 1, "invalid/multipleOf", "/multipleOf")
+    check('{"minimum":2,"multipleOf":2}', '0', 1, 'invalid/minimum', '/minimum')
+    check('{"items":{"multipleOf":2}}', '[4,3]', 1, 'invalid/multipleOf', '/items/multipleOf', '/1')
     check('{"type":"integer"}', "1e20", 0)
     check('{"type":"integer"}', "-1.2", 1, "invalid/type", "/type")
     check('{"$schema":"https://json-schema.org/draft/2020-12/schema",'
@@ -241,7 +261,7 @@ with tempfile.TemporaryDirectory() as directory:
     check('{"if":true,"else":{"$ref":"#/missing"}}', '0', 2, 'reference/unresolved', '/else/$ref')
     check('{"if":false,"then":{"type":1}}', '0', 2, 'schema/type_name', '/then/type')
 
-    # Cover the same branch choices as the deferred groups without multipleOf.
+    # Missing branches, independent conditionals and diagnostic locations.
     check('{"if":true,"else":false}', '1', 0)
     check('{"if":false,"else":{"minimum":1}}', '0', 1, 'invalid/minimum', '/else/minimum')
     check('{"allOf":[{"if":true},{"then":false},{"else":false}]}', '0', 0)

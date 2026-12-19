@@ -363,6 +363,13 @@ contains
                 'Numeric bound violated')
             return
           end if
+          if (value%tag == number_tag .and. allocated(node%numeric%divisor)) then
+            if (.not.divisible(value%numeric, node%numeric%divisor)) then
+              result%error = diagnostic('invalid', 'multipleOf', source, node%pointer//'/multipleOf', path, &
+                  'Value is not an integer multiple of the divisor')
+              return
+            end if
+          end if
         end if
         if (allocated(node%constant)) then
           if (.not.equal(value, node%constant)) then

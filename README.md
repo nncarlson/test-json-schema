@@ -8,6 +8,10 @@ Draft 2020-12 keywords. All applicable assertions must pass.
 - `minimum`, `maximum`, `exclusiveMinimum` and `exclusiveMaximum` take
   numeric bounds. They apply only to numbers. Include `"type":"number"`
   to reject other values.
+- `multipleOf` supports positive integer-valued divisors, including
+  `2.0` and `2e0`. Compilation rejects fractional divisors as unsupported.
+  For example, `{"multipleOf":2}` accepts `0`, `-4` and `6.0`, rejects
+  `3` and `4.5`, and has no effect on nonnumeric instances.
 - `minLength` and `maxLength` count Unicode code points in decoded strings.
   For example, `"\u00e9"` counts as one and `"e\u0301"` counts as two.
   Trailing spaces count. Other JSON types pass these assertions.
@@ -34,7 +38,9 @@ corresponding container. Size bounds must be nonnegative integers.
 
 Numeric comparisons preserve the distinction between adjacent int64 values
 even beyond 2^53. They operate on the DOM's int64 and real64 values.
-Decimal rounding during parsing can affect equality and bounds.
+Integer divisibility is exact for the stored values, even for integral
+reals outside the int64 range. Decimal rounding during parsing can affect
+equality, bounds and divisibility.
 
 ## Array containment
 
@@ -309,8 +315,8 @@ zero-based array position.
 The dialect defaults to https://json-schema.org/draft/2020-12/schema and only
 that exact declaration is accepted. Title, description and $comment must be
 strings. Default accepts arbitrary data. These annotations are discarded.
-No defaults are inserted. Other keywords, including extensions and
-`multipleOf`, produce an unsupported diagnostic. Schema checking
+No defaults are inserted. Other keywords, including extensions,
+produce an unsupported diagnostic. Schema checking
 stops at the first error. This is a strict subset without annotation
 collection or general meta-schema checking.
 
@@ -432,7 +438,7 @@ between breakpoint and interval counts.
   50f10e8c69a4cd727bb6796f25821e0b049576a0. Local changes preserve
   significant trailing spaces in keys and avoid a leaked temporary in
   GNU Fortran when constructing string values.
-- test/official contains the boolean, type, numeric bound, string length, equality,
+- test/official contains the boolean, type, numeric bound, multipleOf, string length, equality,
   object, array, composition, conditional, reference, id and anchor fixtures selected from
   json-schema-org/JSON-Schema-Test-Suite, validation/tests at
   b529d5fbf5e200f4723c3a7f895ca1e8aeb07572, with its license.

@@ -60,6 +60,7 @@ module json_schema
   type numeric_rules
     logical :: present(4) = .false.
     type(number) :: bound(4)
+    type(integer_factors), allocatable :: divisor  ! positive integer from "multipleOf"
   end type
 
   ! Size assertions count Unicode code points, object members or array elements.
@@ -632,6 +633,9 @@ contains
           else
             errmsg = compilation_error('schema/bound', source, path, 'Expected a numeric bound')
           end if
+        case ('multipleOf!')
+          if (.not.allocated(node%numeric)) allocate(node%numeric)
+          call compile_divisor(it%value(), node%numeric, source, path, errmsg)
         case ('minLength!', 'maxLength!')
           if (.not.allocated(node%string_length)) allocate(node%string_length)
           call compile_limit(it%value(), node%string_length, key, source, path, errmsg)
@@ -830,6 +834,29 @@ contains
       call it%next
     end do
   end function
+
+  ! Fractional divisors are valid JSON Schema but outside our integer subset.
+  subroutine compile_divisor(value, rules, source, path, errmsg)
+    class(json_value), intent(in) :: value
+    type(numeric_rules), intent(inout) :: rules
+    character(*), intent(in) :: source, path
+    character(:), allocatable, intent(out) :: errmsg
+    type(number) :: n
+    type(integer_factors) :: divisor
+
+    if (get_number(value,n)) then
+      if (compare(n,number(integral_storage=.true., i=0_int64)) > 0) then
+        if (factor_integer(n,divisor)) then
+          rules%divisor = divisor
+        else
+          errmsg = compilation_error('unsupported/multipleOf', source, path, 'Only integer divisors are supported')
+        end if
+        return
+      end if
+    end if
+    errmsg = compilation_error('schema/multipleOf', source, path, 'Expected a positive number')
+  end subroutine compile_divisor
+
 
   subroutine compile_limit(value, limits, key, source, path, errmsg)
 
