@@ -54,6 +54,10 @@ compiled_schema                         (public)
 │       │   ├── groups(3)   : branch_group
 │       │   │   └── children(:) : integer [allocatable] ──► nodes(:)
 │       │   └── negated     : integer ────────────────────► nodes(:)
+│       ├── conditional  : conditional_rules [allocatable]
+│       │   ├── predicate   : integer ────────────────────► nodes(:)
+│       │   ├── when_true   : integer ────────────────────► nodes(:)
+│       │   └── when_false  : integer ────────────────────► nodes(:)
 │       └── reference    : reference_rule [allocatable]
 │           ├── text        : character(:)
 │           ├── uri         : character(:)
@@ -135,6 +139,14 @@ Each branch gets a temporary `validation_result`. A failed group can retain
 supporting diagnostics in `details`. The evaluator tracks active nodes
 at the current instance location to detect cycles. Returning from a branch
 releases its marks, so another branch can evaluate the same target.
+
+### Conditional links
+
+The three indices refer to the schemas under `if`, `then` and `else`.
+Zero denotes an absent keyword. The evaluator uses a temporary result
+for the predicate and passes the caller's result to the selected branch.
+All three links stay at the current instance location and share the
+active node set used for cycle detection.
 
 ### Reference links
 

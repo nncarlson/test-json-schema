@@ -109,4 +109,16 @@ program lifetime
   if (allocated(error)) error stop 43
   call schema%validate(json_null(),result)
   if (.not.result%valid) error stop 44
+
+  ! The failed predicate and its branch details must stay out of the report.
+  call json_from_string('{"if":{"anyOf":[false,false]},"then":true,"else":{"type":"string"}}',doc,stat,msg)
+  if (stat /= 0) error stop 46
+  call schema%compile(doc,error)
+  if (allocated(error)) error stop 47
+  copy = schema
+  call copy%validate(json_integer(0),result)
+  if (result%valid .or. result%failed()) error stop 48
+  msg = result%message()
+  if (index(msg,'#/else/type ') == 0 .or. index(msg,'#/if') /= 0) error stop 49
+  deallocate(msg)
 end program

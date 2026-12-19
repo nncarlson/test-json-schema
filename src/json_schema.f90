@@ -104,6 +104,15 @@ module json_schema
     integer :: negated = 0  ! index into graph%nodes, 0 means "not" is absent
   end type
 
+  ! "if" selects a branch on this same instance. Only keywords in the
+  ! same schema object participate. Compile even an isolated "then" or
+  ! "else" because a reference can target either subschema directly.
+  type conditional_rules
+    integer :: predicate = 0   ! index into graph%nodes, 0 means "if" is absent
+    integer :: when_true = 0   ! index into graph%nodes, 0 means "then" is absent
+    integer :: when_false = 0  ! index into graph%nodes, 0 means "else" is absent
+  end type
+
   ! A $ref applies another schema to the same instance. Keep the original
   ! URI reference for diagnostics and link to the shared target after
   ! compiling every node. Other rules on the referring node still apply.
@@ -143,6 +152,7 @@ module json_schema
 
     ! Applicators on the current instance, independent of its type.
     type(composition_rules), allocatable :: composition
+    type(conditional_rules), allocatable :: conditional
     type(reference_rule), allocatable :: reference
   end type
 
@@ -486,7 +496,7 @@ contains
 
     type(json_object_iterator) :: it
     character(:), allocatable :: key, path
-    integer :: k, parent
+    integer :: k, parent, child
     type(schema_node) :: node
     type(schema_node), allocatable :: larger(:)
 
@@ -567,6 +577,18 @@ contains
         case ('not!')
           if (.not.allocated(node%composition)) allocate(node%composition)
           call compile_node(it%value(), builder, source, path, node%composition%negated, errmsg)
+        case ('if!', 'then!', 'else!')
+          call compile_node(it%value(), builder, source, path, child, errmsg)
+          if (allocated(errmsg)) return
+          if (.not.allocated(node%conditional)) allocate(node%conditional)
+          select case (key)
+          case ('if')
+            node%conditional%predicate = child
+          case ('then')
+            node%conditional%when_true = child
+          case ('else')
+            node%conditional%when_false = child
+          end select
         case ('$defs!')
           call compile_definitions(it%value(), builder, source, path, errmsg)
         case ('$ref!')

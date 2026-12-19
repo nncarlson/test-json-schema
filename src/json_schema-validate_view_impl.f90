@@ -78,8 +78,8 @@ contains
 
   end function failed_bound
 
-  ! A new instance location starts a fresh traversal. Only references and
-  ! composition can revisit a schema without descending into a child value.
+  ! A new instance location starts a fresh traversal. Only applicators on
+  ! the same instance need to track active nodes to detect cycles.
 
   recursive subroutine evaluate(rules, id, value, path, result)
 
@@ -92,7 +92,8 @@ contains
     logical, allocatable :: active(:)
 
     associate (node => rules%nodes(id))
-      if (.not.allocated(node%reference) .and. .not.allocated(node%composition)) then
+      if (.not.allocated(node%reference) .and. .not.allocated(node%composition) .and. &
+          .not.allocated(node%conditional)) then
         call evaluate_local(rules, id, value, path, result)
         return
       end if
@@ -136,6 +137,10 @@ contains
           call evaluate_composition(rules, node, value, path, active, result)
           if (.not.result%valid) exit
         end if
+        if (allocated(node%conditional)) then
+          call evaluate_conditional(rules, node%conditional, value, path, active, result)
+          if (.not.result%valid) exit
+        end if
         if (.not.allocated(node%reference)) exit
         if (active(node%reference%target)) then
           result%valid = .false.
@@ -156,6 +161,33 @@ contains
     active(current) = .false.
 
   end subroutine evaluate_same
+
+  ! A mismatch in "if" selects "else". Discard the predicate's assertion
+  ! diagnostics, but propagate any failure to complete its evaluation.
+  ! A missing branch leaves the successful result so far unchanged.
+  recursive subroutine evaluate_conditional(rules, cond, value, path, active, result)
+
+    type(graph), intent(in) :: rules
+    type(conditional_rules), intent(in) :: cond
+    class(instance_view), intent(in) :: value
+    character(*), intent(in) :: path
+    logical, intent(inout) :: active(:)
+    type(validation_result), intent(inout) :: result
+
+    type(validation_result) :: predicate
+    integer :: branch
+
+    if (cond%predicate == 0) return
+    if (cond%when_true == 0 .and. cond%when_false == 0) return
+    call evaluate_same(rules, cond%predicate, value, path, active, predicate)
+    if (predicate%failed()) then
+      result = predicate
+      return
+    end if
+    branch = merge(cond%when_true, cond%when_false, predicate%valid)
+    if (branch /= 0) call evaluate_same(rules, branch, value, path, active, result)
+
+  end subroutine evaluate_conditional
 
   ! Count successful branches independently. A runtime error aborts the
   ! evaluation even when another branch would satisfy the group.

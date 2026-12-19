@@ -26,9 +26,13 @@ with tempfile.TemporaryDirectory() as directory:
     count = 0
     containers = ("properties", "required", "additionalProperties", "minProperties",
                   "maxProperties", "items", "minItems", "maxItems")
-    composition = ("allOf", "anyOf", "oneOf", "not")
-    deferred = {"patternProperties", "if", "then", "else", "propertyNames", "dependentSchemas"}
+    composition = ("allOf", "anyOf", "oneOf", "not", "if-then-else")
+    deferred = {"patternProperties", "propertyNames", "dependentSchemas"}
     deferred_composition = {
+        # These conditional groups use multipleOf in their else schemas.
+        ("if-then-else", "if and else without then"),
+        ("if-then-else", "validate against correct branch, then vs else"),
+        ("if-then-else", "non-interference across combined schemas"),
         ("allOf", "allOf combined with anyOf, oneOf"),  # multipleOf
         ("not", "collect annotations inside a 'not', even if collection is disabled"),
     }
@@ -167,8 +171,37 @@ with tempfile.TemporaryDirectory() as directory:
     check(json.dumps({"properties": props}), '{"39":[{"i":0}]}', 1,
           "invalid/const", "/properties/39/items/const", "/39/0")
 
+    # All three keywords take schemas even when a branch is unreachable.
+    for key in ("if", "then", "else"):
+        check(json.dumps({key: []}), "1", 2, "schema/form", "/" + key)
+    check('{"if":true,"else":{"$ref":"#/missing"}}', '0', 2, 'reference/unresolved', '/else/$ref')
+    check('{"if":false,"then":{"type":1}}', '0', 2, 'schema/type_name', '/then/type')
+
+    # Cover the same branch choices as the deferred groups without multipleOf.
+    check('{"if":true,"else":false}', '1', 0)
+    check('{"if":false,"else":{"minimum":1}}', '0', 1, 'invalid/minimum', '/else/minimum')
+    check('{"allOf":[{"if":true},{"then":false},{"else":false}]}', '0', 0)
+    rule = '{"if":{"type":"integer"},"then":{"minimum":0},"else":{"type":"string"}}'
+    check(rule, '-1', 1, 'invalid/minimum', '/then/minimum')
+    check(rule, '"ok"', 0)
+    check(rule, 'false', 1, 'invalid/type', '/else/type')
+    check('{"items":' + rule + '}', '[0,"ok",false]', 1, 'invalid/type', '/items/else/type', '/2')
+    check('{"if":true,"then":true,"$ref":"#/$defs/n","$defs":{"n":false}}',
+          '1', 1, 'invalid/false', '/$defs/n')
+    check('{"if":{"$ref":"#"},"else":true}', '1', 2, 'runtime/cycle', '/if/$ref')
+    for key, selected in (("then", True), ("else", False)):
+        check(json.dumps({"if": selected, key: {"$ref": "#"}}), '1', 2, 'runtime/cycle', '/'+key+'/$ref')
+        check(json.dumps({"if": not selected, key: {"$ref": "#"}}), '1', 0)
+    check('{"if":{"type":"array"},"then":{"items":{"$ref":"#"}},"else":{"type":"integer"}}',
+          '[1,[2,false]]', 1, 'invalid/type', '/else/type', '/1/1')
+
     # Exercise the component assertions with the original resource identifier.
     samples = Path(__file__).resolve().parents[1] / "sample-schemas"
+    regions = (samples / "material_regions.schema.json").read_text()
+    check(regions, '{"disk":{"material":"Cu","type":"disk","center":[0,0],"radius":1}}', 0)
+    check(regions, '{"rest":{"material":"Al","type":"background"}}', 0)
+    check(regions, '{"disk":{"material":"Cu","type":"disk","center":[0,0]}}', 1,
+          "invalid/required", "/$defs/material-region/allOf/3/then/required", "/disk")
     schedule = json.loads((samples / "output_times.schema.json").read_text())
     check(json.dumps(schedule), '{"times":[0,2],"subintervals":[2]}', 0)
     check(json.dumps(schedule), '{"times":[0,2],"subintervals":[0]}', 1,

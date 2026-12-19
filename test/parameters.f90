@@ -40,6 +40,13 @@ program parameter_test
   call both('{"a/b~":[1.5,2.5]}', .true.)
   call both('{"a/b~":[1.5,-2.5]}', .false., '/a~1b~0/1', '/$defs/positive/allOf')
 
+  call compile('{"if":{"required":["x"]},"then":{"properties":{"x":{"minimum":1}}},'// &
+      '"else":{"required":["y"]}}')
+  call both('{"x":2}', .true.)
+  call both('{"x":0}', .false., '/x', '/then/properties/x/minimum')
+  call both('{"y":3}', .true.)
+  call both('{}', .false., '', '/else/required')
+
   ! Programmatic parameters include kinds outside the JSON reader's defaults.
   call values%set('large', 9007199254740993_int64)
   call values%set('short', [1_int32, 2_int32])

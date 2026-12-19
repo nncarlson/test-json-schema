@@ -54,6 +54,29 @@ few matches lists the failed assertions, including nested failures. Successful
 groups discard speculative failures. Runtime errors such as reference cycles
 propagate through all four keywords.
 
+## Conditional schemas
+
+`if` tests the current instance. A match selects `then` and a mismatch
+selects `else`. The selected schema applies to that same instance alongside
+the other rules in the object. For example, a disk needs a center and radius.
+
+```json
+{
+  "type": "object",
+  "required": ["type"],
+  "if": { "properties": { "type": { "const": "disk" } } },
+  "then": { "required": ["center", "radius"] }
+}
+```
+
+A missing branch imposes no constraint. Without an `if` in the same
+schema object, `then` and `else` have no effect on validation. Compilation
+checks every subschema and resolves its references even when it will never
+be selected. A reference may also target any of the three subschemas.
+
+Only the selected branch contributes assertion failures to the report.
+A runtime failure while evaluating the condition stops validation.
+
 ## Local references
 
 `$defs` holds named subschemas. Compilation checks every definition, including
@@ -359,9 +382,9 @@ between breakpoint and interval counts.
   significant trailing spaces in keys and avoid a leaked temporary in
   GNU Fortran when constructing string values.
 - test/official contains the boolean, type, numeric bound, string length, equality,
-  object, array, composition, reference, id and anchor fixtures selected from
+  object, array, composition, conditional, reference, id and anchor fixtures selected from
   json-schema-org/JSON-Schema-Test-Suite, validation/tests at
   b529d5fbf5e200f4723c3a7f895ca1e8aeb07572, with its license.
   The test driver skips groups limited to earlier drafts and reports
   groups requiring unsupported keywords. It also checks the Truchas
-  output schedule with its original `$id`.
+  output schedule and material regions with their original `$id` values.
