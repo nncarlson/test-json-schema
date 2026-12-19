@@ -26,7 +26,8 @@ Draft 2020-12 keywords. All applicable assertions must pass.
   `items` covers remaining positions, or every position when the prefix
   is absent. Use `minItems` and `maxItems` to constrain length.
   `contains` tests every element against a subschema. `minContains` and
-  `maxContains` constrain the number of matches.
+  `maxContains` constrain the number of matches. Set `uniqueItems` to
+  `true` to reject duplicate elements.
 
 These object and array rules apply recursively. Use `type` to require the
 corresponding container. Size bounds must be nonnegative integers.
@@ -53,6 +54,14 @@ By default, `contains` requires at least one match with no upper bound.
 Set both bounds to zero to forbid matches. Without `contains`, neither
 bound affects validation. Elements covered by `prefixItems` count too.
 Match-count failures point to the array as a whole.
+
+## Array uniqueness
+
+`uniqueItems` uses the same JSON equality rules as `const` and `enum`.
+For example, `[1,1.0]` contains a duplicate, while `[1,true]` does not.
+Object member order is immaterial. Nested arrays compare in order.
+The diagnostic identifies the array and gives both zero-based indices.
+Omitting `uniqueItems` or setting it to `false` skips the check.
 
 ## Object dependencies
 
@@ -429,4 +438,5 @@ between breakpoint and interval counts.
   b529d5fbf5e200f4723c3a7f895ca1e8aeb07572, with its license.
   The test driver skips groups limited to earlier drafts and reports
   groups requiring unsupported keywords. It also checks the Truchas
-  output schedule and material regions with their original `$id` values.
+  output schedule, material regions and volume tracking schemas with their
+  original `$id` values.

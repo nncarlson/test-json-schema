@@ -5,7 +5,10 @@ module schema_operands
   use schema_instance
   implicit none
   private
-  public :: get_number, compare, operand, capture, equal, contains_value
+  public :: get_number, compare, operand, capture, equal, contains_value, find_duplicate
+
+  ! Keep hash arithmetic within int64 even when multiplying two residues.
+  integer(int64), parameter :: modulus = 2147483647_int64
 
   ! Entries are in preorder. The children of entry j occupy the half-open
   ! interval [j+1, after), so one index skips a complete nested value.
@@ -78,8 +81,10 @@ contains
     end if
   end function
 
+  ! The compiler captures const and enum via a DOM view. During validation
+  ! uniqueItems can use the same representation to check a possible duplicate.
   subroutine capture(value,out)
-    class(json_value), intent(in) :: value
+    class(instance_view), intent(in) :: value
     type(operand), intent(out) :: out
     integer :: next
 
@@ -89,63 +94,46 @@ contains
   end subroutine
 
   recursive integer function entry_count(value) result(n)
-    class(json_value), intent(in) :: value
-    type(json_object_iterator) :: obj
-    type(json_array_iterator) :: arr
+    class(instance_view), intent(in) :: value
+    class(child_iterator), allocatable, target :: it
+    class(instance_view), pointer :: item
 
     n = 1
-    select type(value)
-    type is(json_object)
-      obj = json_object_iterator(value)
-      do while (.not.obj%at_end())
-        n = n + entry_count(obj%value())
-        call obj%next()
-      end do
-    type is(json_array)
-      arr = json_array_iterator(value)
-      do while (.not.arr%at_end())
-        n = n + entry_count(arr%value())
-        call arr%next()
-      end do
-    end select
+    if (value%tag /= array_tag .and. value%tag /= object_tag) return
+    call value%begin(it)
+    do while (.not.it%at_end())
+      item => it%value()
+      n = n + entry_count(item)
+      call it%next()
+    end do
   end function
 
   recursive subroutine store(value,items,next)
-    class(json_value), intent(in) :: value
+    class(instance_view), intent(in) :: value
     type(entry), intent(inout) :: items(:)
     integer, intent(inout) :: next
-    type(json_object_iterator) :: obj
-    type(json_array_iterator) :: arr
+    class(child_iterator), allocatable, target :: it
+    class(instance_view), pointer :: item
     integer :: j
 
     j = next
     next = next+1
-    select type(value)
-    type is(json_object)
-      items(j)%tag = object_tag
-      obj = json_object_iterator(value)
-      do while (.not.obj%at_end())
-        items(next)%key = obj%name()
-        call store(obj%value(),items,next)
-        call obj%next()
+    items(j)%tag = value%tag
+    select case(value%tag)
+    case(object_tag,array_tag)
+      call value%begin(it)
+      do while (.not.it%at_end())
+        if (value%tag == object_tag) items(next)%key = it%name()
+        item => it%value()
+        call store(item,items,next)
+        call it%next()
       end do
-    type is(json_array)
-      items(j)%tag = array_tag
-      arr = json_array_iterator(value)
-      do while (.not.arr%at_end())
-        call store(arr%value(),items,next)
-        call arr%next()
-      end do
-    type is(json_boolean)
-      items(j)%tag = bool_tag
-      items(j)%boolean = value%value
-    type is(json_null)
-      items(j)%tag = null_tag
-    type is(json_string)
-      items(j)%tag = string_tag
-      items(j)%text = value%value
-    class default
-      if (get_number(value,items(j)%numeric)) items(j)%tag = number_tag
+    case(bool_tag)
+      items(j)%boolean = value%boolean
+    case(string_tag)
+      items(j)%text = value%text
+    case(number_tag)
+      items(j)%numeric = value%numeric
     end select
     items(j)%after = next
   end subroutine
@@ -228,4 +216,112 @@ contains
       ok = compare(value%numeric, items(j)%numeric) == 0
     end select
   end function equal_entry
+
+  ! The iterator lends its current view only until it advances. Retain
+  ! hashes and zero-based positions instead. Revisit a previous item only
+  ! on a hash match and confirm equality with the const/enum comparison.
+  subroutine find_duplicate(value, count, first, second)
+    class(instance_view), intent(in) :: value
+    integer(int64), intent(in) :: count
+    integer(int64), intent(out) :: first, second
+
+    type slot
+      integer(int64) :: hash, position
+    end type
+    type(slot), allocatable :: table(:)
+    class(child_iterator), allocatable, target :: it, prior
+    class(instance_view), pointer :: item, candidate
+    type(operand) :: probe
+    integer(int64) :: h, j, prior_index, capacity
+
+    first = -1
+    second = -1
+    if (count < 2) return
+    capacity = 2*count+1
+    allocate(table(0:capacity-1))
+    table%position = -1
+    call value%begin(it)
+    do second=0,count-1
+      item => it%value()
+      h = value_hash(item)
+      j = mod(h,capacity)
+      prior_index = -1
+      do while (table(j)%position >= 0)
+        if (table(j)%hash == h) then
+          ! Linear probing with no deletions visits equal hashes in
+          ! insertion order. One forward traversal handles all collisions.
+          if (prior_index < 0) then
+            call capture(item,probe)
+            call value%begin(prior)
+            prior_index = 0
+          end if
+          do while (prior_index < table(j)%position)
+            call prior%next()
+            prior_index = prior_index+1
+          end do
+          candidate => prior%value()
+          if (equal(candidate,probe)) then
+            first = table(j)%position
+            return
+          end if
+        end if
+        j = mod(j+1,capacity)
+      end do
+      table(j) = slot(h,second)
+      call it%next()
+    end do
+    second = -1
+  end subroutine find_duplicate
+
+
+  ! Equal JSON values must hash alike. Array order matters, while an
+  ! object's hash sums contributions from its name/value pairs in any order.
+  recursive integer(int64) function value_hash(value) result(h)
+    class(instance_view), intent(in) :: value
+    class(child_iterator), allocatable, target :: it
+    class(instance_view), pointer :: item
+    integer(int64) :: part
+    real(real64) :: r
+
+    h = value%tag
+    select case(value%tag)
+    case(bool_tag)
+      if (value%boolean) h = h+1
+    case(number_tag)
+      ! Normalize mixed numeric storage and signed zero. Rounding large
+      ! integers here is harmless because compare checks the original values.
+      if (value%numeric%integral_storage) then
+        r = real(value%numeric%i,real64)
+      else
+        r = value%numeric%r
+      end if
+      if (r /= 0) h = modulo(transfer(r,h),modulus)
+    case(string_tag)
+      h = text_hash(value%text)
+    case(array_tag,object_tag)
+      call value%begin(it)
+      do while (.not.it%at_end())
+        item => it%value()
+        part = value_hash(item)
+        if (value%tag == array_tag) then
+          h = mod(65599*h+part,modulus)
+        else
+          h = mod(h+(text_hash(it%name())+1)*(part+1),modulus)
+        end if
+        call it%next()
+      end do
+    end select
+  end function value_hash
+
+
+  integer(int64) function text_hash(text) result(h)
+    character(*), intent(in) :: text
+    integer :: j
+
+    h = string_tag
+    do j=1,len(text)
+      h = mod(257*h+ichar(text(j:j)),modulus)
+    end do
+  end function text_hash
+
 end module

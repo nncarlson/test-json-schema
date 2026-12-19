@@ -508,7 +508,8 @@ contains
     class(child_iterator), allocatable, target :: it
     class(instance_view), pointer :: item
     integer :: child, prefix_size
-    integer(int64) :: count, matched
+    integer(int64) :: count, matched, first, second
+    character(20) :: left, right
     type(validation_result) :: candidate
     character(:), allocatable :: item_path
 
@@ -543,7 +544,18 @@ contains
         call it%next
       end do
       call check_size(arr%limits, count, 'Items', source, node%pointer, path, result)
-      if (allocated(result%error) .or. arr%contains == 0) return
+      if (allocated(result%error)) return
+      if (arr%unique_items) then
+        call find_duplicate(value, count, first, second)
+        if (first >= 0) then
+          write(left,'(i0)') first
+          write(right,'(i0)') second
+          result%error = diagnostic('invalid', 'uniqueItems', source, node%pointer//'/uniqueItems', path, &
+              'Duplicate array items at indices '//trim(left)//' and '//trim(right))
+          return
+        end if
+      end if
+      if (arr%contains == 0) return
       if (matched == 0 .and. .not.allocated(arr%match_limits%lower)) then
         result%error = diagnostic('invalid', 'contains', source, node%pointer//'/contains', path, &
             'No array item matched the schema')

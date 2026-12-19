@@ -95,7 +95,8 @@ module json_schema
   end type
 
   type array_rules
-    ! Assertions on the array length.
+    ! Assertions on the array as a whole.
+    logical :: unique_items = .false.
     type(size_rules) :: limits
 
     ! Applicators on elements. prefixItems maps JSON index j-1 to prefix(j).
@@ -640,17 +641,18 @@ contains
         case ('properties!', 'required!', 'dependentRequired!', 'additionalProperties!', 'minProperties!', 'maxProperties!')
           if (.not.allocated(node%object)) allocate(node%object)
           call compile_object(key, it%value(), node%object, builder, source, path, errmsg)
-        case ('items!', 'prefixItems!', 'minItems!', 'maxItems!', 'contains!', 'minContains!', 'maxContains!')
+        case ('items!', 'prefixItems!', 'minItems!', 'maxItems!', 'uniqueItems!', &
+              'contains!', 'minContains!', 'maxContains!')
           if (.not.allocated(node%array)) allocate(node%array)
           call compile_array(key, it%value(), node%array, builder, source, path, errmsg)
         case ('const!')
           allocate(node%constant)
-          call capture(it%value(), node%constant)
+          call capture(json_view(it%value()), node%constant)
         case ('enum!')
           select type (v => it%value())
           type is (json_array)
             allocate(node%choices)
-            call capture(v, node%choices)
+            call capture(json_view(v), node%choices)
           class default
             errmsg = compilation_error('schema/enum', source, path, &
                 'Expected an array of possible values')
@@ -1031,6 +1033,13 @@ contains
       call compile_list(value, arr%prefix, builder, source, path, key, errmsg)
     case ('items')
       call compile_node(value, builder, source, path, arr%items, errmsg)
+    case ('uniqueItems')
+      select type (value)
+      type is (json_boolean)
+        arr%unique_items = value%value
+      class default
+        errmsg = compilation_error('schema/uniqueItems', source, path, 'Expected a boolean')
+      end select
     case ('contains')
       call compile_node(value, builder, source, path, arr%contains, errmsg)
     case ('minContains','maxContains')

@@ -51,6 +51,7 @@ compiled_schema                         (public)
 │       │   │   └── children(:) : integer     [allocatable] ──► nodes(:)
 │       │   └── additional  : integer ────────────────────► nodes(:)
 │       ├── array        : array_rules  [allocatable]
+│       │   ├── unique_items : logical
 │       │   ├── limits      : size_rules
 │       │   ├── prefix(:)   : integer     [allocatable] ──► nodes(:)
 │       │   ├── items       : integer ────────────────────► nodes(:)
@@ -197,6 +198,13 @@ array entry 2, the string entry 3 and the number entry 4. Entry 2 has
 `after = 4`. The evaluator can thus advance to the next enum choice without
 following pointers into the original DOM. Copying a compiled schema also
 copies its operands.
+
+When `unique_items` is true, validation makes a second pass over the array.
+A temporary table holds hashes and zero-based positions, using space
+proportional to the array length. On a hash match the evaluator captures
+the current item as an `operand` and revisits earlier candidates for exact
+comparison. This also handles distinct integers that round to the same
+real value during hashing. The table and operand belong to the current call.
 
 ## JSON DOM
 

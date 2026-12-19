@@ -64,6 +64,12 @@ program parameter_test
   call both('{"a":[[1,0],[2,3]]}', .true.)
   call both('{"a":[[1,0],[3,4]]}', .false., '/a', '/properties/a/contains')
 
+  call compile('{"properties":{"a":{"uniqueItems":true}}}')
+  call both('{"a":["aa","ab","ac"]}', .true.)
+  call both('{"a":["aa","ab","aa"]}', .false., '/a', '/properties/a/uniqueItems')
+  call both('{"a":[[1,2],[2,1]]}', .true.)
+  call both('{"a":[[1,2],[2,1],[1,2]]}', .false., '/a', '/properties/a/uniqueItems')
+
   ! Programmatic parameters include kinds outside the JSON reader's defaults.
   call values%set('large', 9007199254740993_int64)
   call values%set('short', [1_int32, 2_int32])

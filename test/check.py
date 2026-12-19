@@ -26,7 +26,7 @@ with tempfile.TemporaryDirectory() as directory:
     count = 0
     containers = ("properties", "required", "dependentRequired", "dependentSchemas",
                   "additionalProperties", "minProperties", "maxProperties", "items", "minItems", "maxItems",
-                  "contains")
+                  "contains", "uniqueItems")
     composition = ("allOf", "anyOf", "oneOf", "not", "if-then-else")
     deferred = {"patternProperties", "propertyNames"}
     deferred_groups = {
@@ -174,6 +174,23 @@ with tempfile.TemporaryDirectory() as directory:
     check(json.dumps({"properties": props}), '{"39":[{"i":0}]}', 1,
           "invalid/const", "/properties/39/items/const", "/39/0")
 
+    # Unique items use JSON equality, including deep object comparison.
+    check('{"uniqueItems":1}', '[]', 2, 'schema/uniqueItems', '/uniqueItems')
+    unique = '{"uniqueItems":true}'
+    check(unique, '["a","a ",{},[],false,0,true,1,null]', 0)
+    check(unique, '[0,-0.0]', 1, 'invalid/uniqueItems', '/uniqueItems')
+    check(unique, '[{"a":1,"b":[2,true]},{"b":[2.0,true],"a":1.0}]', 1,
+          'invalid/uniqueItems', '/uniqueItems')
+    check(unique, '[{"a":1,"b":2},{"b":1,"a":2}]', 0)
+    # These adjacent integers round to the same binary64 value.
+    check(unique, '[9007199254740992,9007199254740993]', 0)
+    check(unique, '[9007199254740993,9007199254740992,9007199254740992.0]', 1,
+          'invalid/uniqueItems', '/uniqueItems')
+    check('{"items":{"uniqueItems":true}}', '[[],[1,1]]', 1,
+          'invalid/uniqueItems', '/items/uniqueItems', '/1')
+    check(unique, json.dumps(list(range(4096))), 0)
+    check(unique, json.dumps([*range(4096),4095]), 1, 'invalid/uniqueItems', '/uniqueItems')
+
     # Match limits are checked at compilation even without contains.
     check('{"contains":[]}', '[]', 2, 'schema/form', '/contains')
     for key in ("minContains", "maxContains"):
@@ -249,6 +266,10 @@ with tempfile.TemporaryDirectory() as directory:
     check(regions, '{"rest":{"material":"Al","type":"background"}}', 0)
     check(regions, '{"disk":{"material":"Cu","type":"disk","center":[0,0]}}', 1,
           "invalid/required", "/$defs/material-region/allOf/3/then/required", "/disk")
+    tracking = (samples / "volume_tracking.schema.json").read_text()
+    check(tracking, '{"material-priority":["Al","Cu"]}', 0)
+    check(tracking, '{"material-priority":["Al","Cu","Al"]}', 1,
+          "invalid/uniqueItems", "/properties/material-priority/uniqueItems", "/material-priority")
     schedule = json.loads((samples / "output_times.schema.json").read_text())
     check(json.dumps(schedule), '{"times":[0,2],"subintervals":[2]}', 0)
     check(json.dumps(schedule), '{"times":[0,2],"subintervals":[0]}', 1,
