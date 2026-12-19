@@ -360,6 +360,15 @@ with tempfile.TemporaryDirectory() as directory:
     check('{"items":{"$ref":"#/items"}}', '[]', 0)
     check('{"items":{"$ref":"#/items"}}', '[1]', 2, 'runtime/cycle', '/items/$ref')
 
+    # Revisit a target at the same location and then at sibling locations.
+    # A failed contains candidate must leave no active marks for the next item.
+    shared = {"$ref": "#/$defs/text"}
+    text_rule = {"$defs": {"text": {"type": "string"}}}
+    check(json.dumps({**text_rule, "items": {"anyOf": [shared, True]}, "contains": shared}),
+          '[1,2,"ok"]', 0)
+    check(json.dumps({**text_rule, "propertyNames": shared, "additionalProperties": shared}),
+          '{"first":"ok","a/b~":1}', 1, 'invalid/type', '/$defs/text/type', '/a~1b~0')
+
     # Both axes use the same definition from the documentation sample.
     mesh = json.loads((samples / "mesh_2d.schema.json").read_text())
     grid = {"$defs": {"axis-grid": mesh["$defs"]["axis-grid"]},

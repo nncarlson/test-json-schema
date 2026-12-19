@@ -7,6 +7,19 @@ submodule (json_schema) validate_view_impl
   use schema_operands, only: compare, divisible, equal, contains_value, find_duplicate
   implicit none
 
+  ! One context per instance location. References and branches share it.
+  ! Descending to a member or item starts a separate traversal, so a
+  ! recursive schema can visit the same node at a deeper location.
+  type evaluation_context
+    character(:), allocatable :: path  ! JSON Pointer into the instance
+    logical, allocatable :: active(:)  ! graph nodes on the current traversal path
+  end type
+
+  ! Each application of a schema has its own outcome. Branches can inspect
+  ! or discard it independently. Only the root outcome reaches the caller.
+  type, extends(validation_result) :: evaluation_result
+  end type
+
   ! All adapters supply member names as character strings. Borrow the
   ! iterator's returned name while applying its schema, without reading
   ! the member value or constructing an instance in either representation.
@@ -53,6 +66,8 @@ contains
 
   module procedure validate_view
 
+    type(evaluation_context) :: context
+    type(evaluation_result) :: outcome
     character(:), allocatable :: errmsg
 
     if (.not.allocated(this%rules)) then
@@ -64,7 +79,13 @@ contains
       result%error = diagnostic(category='runtime', code='instance', message=errmsg)
       return
     end if
-    call evaluate(this%rules, this%rules%entry, value, '', result)
+    context%path = ''
+    call evaluate(this%rules, this%rules%entry, value, context, outcome)
+
+    ! Transfer the public result without copying diagnostic strings.
+    result%valid = outcome%valid
+    call move_alloc(outcome%error, result%error)
+    call move_alloc(outcome%details, result%details)
   end procedure validate_view
 
   ! Numeric assertions apply only to numbers. Return the first failed
@@ -100,56 +121,55 @@ contains
   ! A new instance location starts a fresh traversal. Only applicators on
   ! the same instance need to track active nodes to detect cycles.
 
-  recursive subroutine evaluate(rules, id, value, path, result)
+  recursive subroutine evaluate(rules, id, value, context, result)
 
     type(graph), intent(in) :: rules
     integer, intent(in) :: id
     class(instance_view), intent(in) :: value
-    character(*), intent(in) :: path
-    type(validation_result), intent(out) :: result
-
-    logical, allocatable :: active(:)
+    type(evaluation_context), intent(inout) :: context
+    type(evaluation_result), intent(out) :: result
 
     associate (node => rules%nodes(id))
       if (.not.allocated(node%reference) .and. .not.allocated(node%composition) .and. &
           .not.allocated(node%conditional) .and. .not.allocated(node%dependent_schemas)) then
-        call evaluate_local(rules, id, value, path, result)
+        call evaluate_local(rules, id, value, context%path, result)
         return
       end if
     end associate
-    allocate(active(rules%used), source=.false.)
-    call evaluate_same(rules, id, value, path, active, result)
+    ! Allocate only for same-location traversal. evaluate_same clears its
+    ! marks on return, so siblings can reuse the storage without a reset.
+    if (.not.allocated(context%active)) allocate(context%active(rules%used), source=.false.)
+    call evaluate_same(rules, id, value, context, result)
 
   end subroutine evaluate
 
   ! Mark only the current evaluation path. Sibling branches may legitimately
   ! share a target. Follow chains of references without growing the call stack.
 
-  recursive subroutine evaluate_same(rules, id, value, path, active, result)
+  recursive subroutine evaluate_same(rules, id, value, context, result)
 
     type(graph), intent(in) :: rules
     integer, intent(in) :: id
     class(instance_view), intent(in) :: value
-    character(*), intent(in) :: path
-    logical, intent(inout) :: active(:)
-    type(validation_result), intent(out) :: result
+    type(evaluation_context), intent(inout) :: context
+    type(evaluation_result), intent(out) :: result
 
     integer :: current, previous, j
 
     ! A reference can enter a branch directly, then lead back to the
     ! enclosing group. In that case a branch edge closes the cycle.
-    if (active(id)) then
+    if (context%active(id)) then
       associate (node => rules%nodes(id))
         result%error = diagnostic('runtime', 'cycle', rules%resources(node%resource_id)%source, &
-            node%pointer, path, 'Schema cycle at the same instance location')
+            node%pointer, context%path, 'Schema cycle at the same instance location')
       end associate
       return
     end if
 
     current = id
     do
-      active(current) = .true.
-      call evaluate_local(rules, current, value, path, result)
+      context%active(current) = .true.
+      call evaluate_local(rules, current, value, context%path, result)
       if (.not.result%valid) exit
       associate (node => rules%nodes(current))
         ! All triggered schemas apply to this object at its current path.
@@ -158,25 +178,25 @@ contains
           associate (map => node%dependent_schemas)
             do j=1,size(map%names)
               if (.not.value%mapped(map%names(j)%text)) cycle
-              call evaluate_same(rules, map%children(j), value, path, active, result)
+              call evaluate_same(rules, map%children(j), value, context, result)
               if (.not.result%valid) exit
             end do
           end associate
           if (.not.result%valid) exit
         end if
         if (allocated(node%composition)) then
-          call evaluate_composition(rules, node, value, path, active, result)
+          call evaluate_composition(rules, node, value, context, result)
           if (.not.result%valid) exit
         end if
         if (allocated(node%conditional)) then
-          call evaluate_conditional(rules, node%conditional, value, path, active, result)
+          call evaluate_conditional(rules, node%conditional, value, context, result)
           if (.not.result%valid) exit
         end if
         if (.not.allocated(node%reference)) exit
-        if (active(node%reference%target)) then
+        if (context%active(node%reference%target)) then
           result%valid = .false.
           result%error = diagnostic('runtime', 'cycle', rules%resources(node%resource_id)%source, &
-              node%pointer//'/$ref', path, 'Reference cycle at the same instance location')
+              node%pointer//'/$ref', context%path, 'Reference cycle at the same instance location')
           exit
         end if
         current = node%reference%target
@@ -186,66 +206,64 @@ contains
     ! Retrace this call's reference chain, leaving enclosing calls active.
     previous = id
     do while (previous /= current)
-      active(previous) = .false.
+      context%active(previous) = .false.
       previous = rules%nodes(previous)%reference%target
     end do
-    active(current) = .false.
+    context%active(current) = .false.
 
   end subroutine evaluate_same
 
   ! A mismatch in "if" selects "else". Discard the predicate's assertion
   ! diagnostics, but propagate any failure to complete its evaluation.
   ! A missing branch leaves the successful result so far unchanged.
-  recursive subroutine evaluate_conditional(rules, cond, value, path, active, result)
+  recursive subroutine evaluate_conditional(rules, cond, value, context, result)
 
     type(graph), intent(in) :: rules
     type(conditional_rules), intent(in) :: cond
     class(instance_view), intent(in) :: value
-    character(*), intent(in) :: path
-    logical, intent(inout) :: active(:)
-    type(validation_result), intent(inout) :: result
+    type(evaluation_context), intent(inout) :: context
+    type(evaluation_result), intent(inout) :: result
 
-    type(validation_result) :: predicate
+    type(evaluation_result) :: predicate
     integer :: branch
 
     if (cond%predicate == 0) return
     if (cond%when_true == 0 .and. cond%when_false == 0) return
-    call evaluate_same(rules, cond%predicate, value, path, active, predicate)
+    call evaluate_same(rules, cond%predicate, value, context, predicate)
     if (predicate%failed()) then
       result = predicate
       return
     end if
     branch = merge(cond%when_true, cond%when_false, predicate%valid)
-    if (branch /= 0) call evaluate_same(rules, branch, value, path, active, result)
+    if (branch /= 0) call evaluate_same(rules, branch, value, context, result)
 
   end subroutine evaluate_conditional
 
   ! Count successful branches independently. A runtime error aborts the
   ! evaluation even when another branch would satisfy the group.
 
-  recursive subroutine evaluate_composition(rules, node, value, path, active, result)
+  recursive subroutine evaluate_composition(rules, node, value, context, result)
 
     type(graph), intent(in) :: rules
     type(schema_node), intent(in) :: node
     class(instance_view), intent(in) :: value
-    character(*), intent(in) :: path
-    logical, intent(inout) :: active(:)
-    type(validation_result), intent(inout) :: result
+    type(evaluation_context), intent(inout) :: context
+    type(evaluation_result), intent(inout) :: result
 
-    type(validation_result) :: branch
+    type(evaluation_result) :: branch
     integer :: k
 
     associate (comp => node%composition, source => rules%resources(node%resource_id)%source)
       do k=1, size(comp%groups)
         if (.not.allocated(comp%groups(k)%children)) cycle
-        call evaluate_group(rules, node, k, value, path, active, result)
+        call evaluate_group(rules, node, k, value, context, result)
         if (.not.result%valid) return
       end do
       if (comp%negated == 0) return
-      call evaluate_same(rules, comp%negated, value, path, active, branch)
+      call evaluate_same(rules, comp%negated, value, context, branch)
       if (branch%valid) then
         result%valid = .false.
-        result%error = diagnostic('invalid', 'not', source, node%pointer//'/not', path, &
+        result%error = diagnostic('invalid', 'not', source, node%pointer//'/not', context%path, &
             'The excluded schema matched')
       else if (branch%error%category /= 'invalid') then
         result = branch
@@ -255,17 +273,16 @@ contains
   end subroutine evaluate_composition
 
 
-  recursive subroutine evaluate_group(rules, node, k, value, path, active, result)
+  recursive subroutine evaluate_group(rules, node, k, value, context, result)
 
     type(graph), intent(in) :: rules
     type(schema_node), intent(in) :: node
     integer, intent(in) :: k
     class(instance_view), intent(in) :: value
-    character(*), intent(in) :: path
-    logical, intent(inout) :: active(:)
-    type(validation_result), intent(inout) :: result
+    type(evaluation_context), intent(inout) :: context
+    type(evaluation_result), intent(inout) :: result
 
-    type(validation_result), allocatable :: branches(:)
+    type(evaluation_result), allocatable :: branches(:)
     integer :: j, n, matched, count, child, ndetails
     character(:), allocatable :: key, message
     character(32) :: buf
@@ -275,7 +292,7 @@ contains
       allocate(branches(n))
       matched = 0
       do j=1, n
-        call evaluate_same(rules, ids(j), value, path, active, branches(j))
+        call evaluate_same(rules, ids(j), value, context, branches(j))
         if (branches(j)%valid) then
           matched = matched+1
         else if (branches(j)%error%category /= 'invalid') then
@@ -299,7 +316,7 @@ contains
       key = trim(group_names(k))
       result%valid = .false.
       result%error = diagnostic('invalid', key, rules%resources(node%resource_id)%source, &
-          node%pointer//'/'//key, path, message)
+          node%pointer//'/'//key, context%path, message)
 
       ! For an ambiguous oneOf the successful alternatives explain the
       ! failure. Report their locations instead of unrelated mismatches.
@@ -318,12 +335,12 @@ contains
             detail%code = key
             detail%source = result%error%source
             detail%schema_pointer = rules%nodes(child)%pointer
-            detail%instance_pointer = path
+            detail%instance_pointer = context%path
             detail%message = 'Branch matched'
           end associate
 #else
           result%details(count) = diagnostic('match', key, result%error%source, &
-              rules%nodes(child)%pointer, path, 'Branch matched')
+              rules%nodes(child)%pointer, context%path, 'Branch matched')
 #endif
         end do
         return
@@ -357,7 +374,7 @@ contains
     integer, intent(in) :: id
     class(instance_view), intent(in) :: value
     character(*), intent(in) :: path
-    type(validation_result), intent(out) :: result
+    type(evaluation_result), intent(out) :: result
 
     integer :: k
     character(:), allocatable :: key
@@ -440,7 +457,7 @@ contains
     type(size_rules), intent(in) :: limits
     integer(int64), intent(in) :: count
     character(*), intent(in) :: suffix, source, location, path
-    type(validation_result), intent(inout) :: result
+    type(evaluation_result), intent(inout) :: result
 
     type(number) :: n
     character(:), allocatable :: key, detail
@@ -466,7 +483,7 @@ contains
     type(schema_node), intent(in) :: node
     class(instance_view), intent(in) :: value
     character(*), intent(in) :: path
-    type(validation_result), intent(inout) :: result
+    type(evaluation_result), intent(inout) :: result
 
     class(child_iterator), allocatable, target :: it
     class(instance_view), pointer :: item
@@ -474,6 +491,7 @@ contains
     integer(int64) :: count
     character(:), allocatable, target :: key
     type(name_view) :: name
+    type(evaluation_context) :: member
 
     associate (obj => node%object, source => rules%resources(node%resource_id)%source)
       if (allocated(obj%required)) then
@@ -505,23 +523,24 @@ contains
       call value%begin(it)
       do while (.not.it%at_end())
         key = it%name()
-        if (obj%property_names /= 0) then
-          name%tag = string_tag
-          name%text => key
-          call evaluate(rules, obj%property_names, name, path//token(key), result)
-          if (allocated(result%error)) then
-            result%error%message = result%error%message//' (property name)'
-            return
-          end if
-        end if
         child = obj%additional
         if (allocated(obj%properties%names)) then
           j = lookup(obj%properties%names, key)
           if (j /= 0) child = obj%properties%children(j)
         end if
+        if (child /= 0 .or. obj%property_names /= 0) member%path = path//token(key)
+        if (obj%property_names /= 0) then
+          name%tag = string_tag
+          name%text => key
+          call evaluate(rules, obj%property_names, name, member, result)
+          if (allocated(result%error)) then
+            result%error%message = result%error%message//' (property name)'
+            return
+          end if
+        end if
         if (child /= 0) then
           item => it%value()
-          call evaluate(rules, child, item, path//token(key), result)
+          call evaluate(rules, child, item, member, result)
           if (allocated(result%error)) return
         end if
         count = count+1
@@ -539,15 +558,15 @@ contains
     type(schema_node), intent(in) :: node
     class(instance_view), intent(in) :: value
     character(*), intent(in) :: path
-    type(validation_result), intent(inout) :: result
+    type(evaluation_result), intent(inout) :: result
 
     class(child_iterator), allocatable, target :: it
     class(instance_view), pointer :: item
     integer :: child, prefix_size
     integer(int64) :: count, matched, first, second
     character(20) :: left, right
-    type(validation_result) :: candidate
-    character(:), allocatable :: item_path
+    type(evaluation_result) :: candidate
+    type(evaluation_context) :: element
 
     associate (arr => node%array, source => rules%resources(node%resource_id)%source)
       prefix_size = 0
@@ -560,16 +579,16 @@ contains
         if (count < prefix_size) child = arr%prefix(count+1)
         if (child /= 0 .or. arr%contains /= 0) then
           item => it%value()
-          item_path = path//index_token(count)
+          element%path = path//index_token(count)
         end if
         if (child /= 0) then
-          call evaluate(rules, child, item, item_path, result)
+          call evaluate(rules, child, item, element, result)
           if (allocated(result%error)) return
         end if
         if (arr%contains /= 0) then
           ! A nonmatching item is ordinary. Only an evaluation failure
           ! prevents us from determining the number of matches.
-          call evaluate(rules, arr%contains, item, item_path, candidate)
+          call evaluate(rules, arr%contains, item, element, candidate)
           if (candidate%failed()) then
             result = candidate
             return

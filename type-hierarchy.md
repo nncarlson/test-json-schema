@@ -158,7 +158,7 @@ present group owns an array of child indices in branch order. The separate
 `negated` index points to the single schema under `not`, or is zero when
 absent. All these links apply to the current instance value.
 
-Each branch gets a temporary `validation_result`. A failed group can retain
+Each branch gets a temporary `evaluation_result`. A failed group can retain
 supporting diagnostics in `details`. The evaluator tracks active nodes
 at the current instance location to detect cycles. Returning from a branch
 releases its marks, so another branch can evaluate the same target.
@@ -303,6 +303,30 @@ The schema DOM is needed only during compilation. The generic
 `schema%validate(value, result)` accepts a DOM or a view. The DOM overload
 constructs the view internally. Neither the graph nor the result retains
 the view.
+
+### Evaluation state
+
+Two types are local to `validate_view_impl`.
+
+```text
+evaluation_context
+├── path       JSON Pointer to the current instance value
+└── active(:)  logical flags indexed by graph node
+
+validation_result (public)
+└── evaluation_result (extends validation_result)
+```
+
+References and branches at the same location share a context. Descending
+into a member or array item gives the child its own context. For example,
+a recursive schema can visit the same node at both the root and `/0`.
+The evaluator allocates the flags only when needed and reuses their
+storage across siblings after clearing the marks from each traversal.
+
+The private extension currently inherits all its fields. It lets the
+evaluator add branch-specific data later without changing the public type.
+At the end of validation the evaluator copies the root validity flag
+and moves its diagnostic allocations into the caller's result.
 
 ### Instance access
 
