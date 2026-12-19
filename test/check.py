@@ -11,6 +11,8 @@ def check(schema, data, status, expected="", pointer="", instance="", options=()
     input_file.write_text(data)
     run = subprocess.run([sys.argv[1], *options, schema_file, input_file], capture_output=True, text=True, timeout=10)
     source = input_file if expected == "read/json" and schema == "true" else schema_file
+    if "--register" in options and source == schema_file:
+        source = schema_file.resolve().as_uri()
     marker = f"{expected} {source}#{pointer} "
     if expected == "read/json":
         marker = f'Error reading JSON from "{source}"'
@@ -24,12 +26,13 @@ with tempfile.TemporaryDirectory() as directory:
     schema_file = Path(directory) / "schema.json"
     input_file = Path(directory) / "input.json"
     count = 0
-    containers = ("properties", "required", "dependentRequired", "dependentSchemas",
+    containers = ("properties", "propertyNames", "required", "dependentRequired", "dependentSchemas",
                   "additionalProperties", "minProperties", "maxProperties", "items", "minItems", "maxItems",
                   "contains", "uniqueItems")
     composition = ("allOf", "anyOf", "oneOf", "not", "if-then-else")
-    deferred = {"patternProperties", "propertyNames"}
+    deferred = {"patternProperties"}
     deferred_groups = {
+        ("propertyNames", "propertyNames validation with pattern"),
         ("not", "collect annotations inside a 'not', even if collection is disabled"),
     }
     resources = ("ref", "id", "anchor")
@@ -229,6 +232,24 @@ with tempfile.TemporaryDirectory() as directory:
     check('{"contains":{"if":{"type":"string"},"then":{"$ref":"#/contains"}}}',
           '[1,"x"]', 2, 'runtime/cycle', '/contains/then/$ref')
 
+    # Validate the name as a string, independently of the member value.
+    check('{"propertyNames":[]}', '{}', 2, 'schema/form', '/propertyNames')
+    check('{"propertyNames":{"pattern":"a"}}', '{}', 2, 'unsupported/keyword', '/propertyNames/pattern')
+    check('{"propertyNames":{"$ref":"#/missing"}}', '{}', 2, 'reference/unresolved', '/propertyNames/$ref')
+    check('{"propertyNames":{"minLength":1}}', '{"":1}', 1, 'invalid/minLength', '/propertyNames/minLength', '/')
+    check('{"propertyNames":{"const":"a "}}', '{"a":"a "}', 1, 'invalid/const', '/propertyNames/const', '/a')
+    check('{"propertyNames":{"const":"a "}}', '{"a ":null}', 0)
+    check('{"propertyNames":{"maxLength":1}}', '{"🌐":false}', 0)
+    check('{"propertyNames":{"maxLength":1}}', '{"🌐x":false}', 1, 'invalid/maxLength', '/propertyNames/maxLength', '/🌐x')
+    check('{"propertyNames":{"$ref":"#"}}', '{"a":{}}', 0)
+    check('{"propertyNames":{"$ref":"#/propertyNames"}}', '{"a":1}', 2, 'runtime/cycle', '/propertyNames/$ref')
+    check('{"propertyNames":{"const":"a"},"additionalProperties":false}', '{"a":1}', 1,
+          'invalid/false', '/additionalProperties', '/a')
+    check('{"propertyNames":{"const":"k"},"properties":{"k":{"$ref":"#/propertyNames"}}}', '{"k":1}', 1,
+          'invalid/const', '/propertyNames/const', '/k')
+    check('{"$defs":{"key":{"not":{"const":"a/~"}}},"items":{"propertyNames":{"$ref":"#/$defs/key"}}}',
+          '[{"a/~":42}]', 1, 'invalid/not', '/$defs/key/not', '/0/a~1~0')
+
     # Dependency triggers are exact names. Their values can even be null.
     for schema, code, pointer in [
         ({"dependentRequired": []}, "schema/dependentRequired", "/dependentRequired"),
@@ -281,6 +302,12 @@ with tempfile.TemporaryDirectory() as directory:
 
     # Exercise the component assertions with the original resource identifier.
     samples = Path(__file__).resolve().parents[1] / "sample-schemas"
+    # Register the scalar schema under the URI resolved from the original
+    # material properties schema's HTTPS base and relative reference.
+    material_props = (samples / "material_properties.schema.json").read_text()
+    scalar_opts = ["--register", "https://truchas.org/core/scalar_func.schema.json", samples / "scalar_func.schema.json"]
+    check(material_props, '{"density":1.2}', 0, options=scalar_opts)
+    check(material_props, '{"":1.2}', 1, 'invalid/minLength', '/propertyNames/minLength', '/', options=scalar_opts)
     regions = (samples / "material_regions.schema.json").read_text()
     check(regions, '{"disk":{"material":"Cu","type":"disk","center":[0,0],"radius":1}}', 0)
     check(regions, '{"rest":{"material":"Al","type":"background"}}', 0)

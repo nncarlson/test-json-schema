@@ -22,6 +22,7 @@ Draft 2020-12 keywords. All applicable assertions must pass.
 - `enum` accepts an array of alternatives using the same equality rules.
   Repeated values are allowed. An empty array rejects every instance.
 - For objects, `properties` validates named members when present.
+  `propertyNames` validates each member name as a string.
   `required` lists mandatory names. `additionalProperties` applies a schema
   to all other members, with `false` rejecting them. `minProperties` and
   `maxProperties` count all members. `dependentRequired` and
@@ -68,6 +69,23 @@ For example, `[1,1.0]` contains a duplicate, while `[1,true]` does not.
 Object member order is immaterial. Nested arrays compare in order.
 The diagnostic identifies the array and gives both zero-based indices.
 Omitting `uniqueItems` or setting it to `false` skips the check.
+
+## Property names
+
+This schema reserves the name `VOID` and requires nonempty names. It
+accepts `{"Cu":"VOID"}` and rejects `{"VOID":"Cu"}`.
+
+```json
+{
+  "type": "object",
+  "propertyNames": { "minLength": 1, "not": { "const": "VOID" } }
+}
+```
+
+The name subschema applies to every key, including keys covered by
+`additionalProperties`. A failed name check reports the member's JSON
+Pointer and identifies the property name in the message. An empty object
+satisfies the name check. Use `minProperties` to require at least one member.
 
 ## Object dependencies
 
@@ -416,11 +434,18 @@ two readers and revalidating a modified mesh sublist.
 
 ## Direction
 
-The 30 reference schemas contain 268 type declarations, 91 properties maps,
+The 30 reference schemas contain 271 type declarations, 91 properties maps,
 84 required lists, 73 additionalProperties rules and 95 numeric bounds.
-Of 158 references, 99 are local and 59 use relative document paths. The
+Of 159 references, 100 are local and 59 use relative document paths. The
 sample directory is flat, so integration will need explicit registrations
 or a suitable directory layout and consistent base URIs.
+
+Five `propertyNames` rules appear across four files. The rules in
+`materials.schema.json` and `material_properties.schema.json` use supported
+keywords. Both rules in `material.schema.json` and the one in
+`probes.schema.json` rely on `pattern`, directly or via a reference.
+The remaining three uses of `pattern` are in `thermal_preconditioner.schema.json`.
+This is the only unsupported validation keyword in the collection.
 
 These samples were generated to document individual Truchas components.
 Their identifiers and cross-document references have yet to be verified

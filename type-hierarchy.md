@@ -47,6 +47,7 @@ compiled_schema                         (public)
 │       │   ├── dependent_required(:) : required_dependency [allocatable]
 │       │   │   ├── trigger : character(:)
 │       │   │   └── required(:) : member_name [allocatable]
+│       │   ├── property_names : integer ─────────────────► nodes(:)
 │       │   ├── properties  : schema_map
 │       │   │   ├── names(:)    : member_name [allocatable]
 │       │   │   └── children(:) : integer     [allocatable] ──► nodes(:)
@@ -132,7 +133,11 @@ the following tree with the sample's keyword order.
  └── additionalProperties ─────────► [6] false
 ```
 
-Each `member_name` holds a deferred-length string. In a `schema_map`,
+Each `member_name` holds a deferred-length string. The `property_names`
+edge applies a subschema to each name as a string before the evaluator
+checks its associated value. Zero means the keyword is absent.
+
+In a `schema_map`,
 `names(j)` selects `children(j)`. The `properties` map sends each member
 value to its child. The `dependent_schemas` map sends the entire object
 to every child whose name is present, retaining the current instance path
@@ -282,6 +287,7 @@ The branches below show extensions of the two abstract types in
 instance_view                       child_iterator
 ├── dom_view                        ├── dom_iterator
 ├── petaca_view                     ├── petaca_iterator
+├── name_view (internal)            │
 └── vector_view (example)           └── vector_iterator (example)
 ```
 
@@ -289,6 +295,8 @@ A view describes one value with a JSON category and scalar fields.
 For a container, its `begin` method creates an independent iterator.
 Each iterator lends the evaluator a view of the current child. The
 evaluator finishes with that child before advancing the iterator.
+The evaluator's `name_view` borrows the exact string returned by `name()`.
+It has no children and needs no adapter-specific iterator.
 
 The [DOM adapter](src/json_instance.f90) uses the native object and array
 iterators. The [Petaca adapter](adapters/petaca_schema_adapter.f90) uses

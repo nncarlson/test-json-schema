@@ -89,6 +89,10 @@ module json_schema
     type(member_name), allocatable :: required(:)
     type(required_dependency), allocatable :: dependent_required(:)
 
+    ! "propertyNames" applies a string schema to every member name,
+    ! independently of the rules that apply to the corresponding value.
+    integer :: property_names = 0  ! index into graph%nodes, 0 means keyword is absent
+
     ! Applicators on member values. additionalProperties applies to the
     ! members absent from the properties map.
     type(schema_map) :: properties
@@ -642,7 +646,8 @@ contains
         case ('dependentSchemas!')
           allocate(node%dependent_schemas)
           call compile_schema_map(it%value(), node%dependent_schemas, builder, key, source, path, errmsg)
-        case ('properties!', 'required!', 'dependentRequired!', 'additionalProperties!', 'minProperties!', 'maxProperties!')
+        case ('properties!', 'propertyNames!', 'required!', 'dependentRequired!', &
+              'additionalProperties!', 'minProperties!', 'maxProperties!')
           if (.not.allocated(node%object)) allocate(node%object)
           call compile_object(key, it%value(), node%object, builder, source, path, errmsg)
         case ('items!', 'prefixItems!', 'minItems!', 'maxItems!', 'uniqueItems!', &
@@ -982,6 +987,9 @@ contains
     select case (key)
     case ('properties')
       call compile_schema_map(value, obj%properties, builder, key, source, path, errmsg)
+
+    case ('propertyNames')
+      call compile_node(value, builder, source, path, obj%property_names, errmsg)
 
     case ('required')
       call compile_required(value, obj%required, key, source, path, errmsg)

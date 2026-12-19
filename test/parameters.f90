@@ -74,6 +74,12 @@ program parameter_test
   call both('{"a":[-6,0,9]}', .true.)
   call both('{"a":[-3.0,1.5]}', .false., '/a/1', '/properties/a/items/multipleOf')
 
+  call compile('{"properties":{"materials":{"propertyNames":{"not":{"const":"VOID"}},'// &
+      '"additionalProperties":{"type":"number"}}}}')
+  call both('{"materials":{"Cu":1}}', .true.)
+  call both('{"materials":{"Cu":1,"VOID":2}}', .false., '/materials/VOID', '/properties/materials/propertyNames/not')
+  call both('{"materials":{"Cu":false}}', .false., '/materials/Cu', '/properties/materials/additionalProperties/type')
+
   ! Programmatic parameters include kinds outside the JSON reader's defaults.
   call values%set('large', 9007199254740993_int64)
   call values%set('short', [1_int32, 2_int32])

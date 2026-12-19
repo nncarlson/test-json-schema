@@ -2,7 +2,21 @@ submodule (json_schema) validate_view_impl
 
   implicit none
 
+  ! All adapters supply member names as character strings. Borrow the
+  ! iterator's returned name while applying its schema, without reading
+  ! the member value or constructing an instance in either representation.
+  type, extends(instance_view) :: name_view
+  contains
+    procedure :: begin => begin_name
+  end type
+
 contains
+
+  ! A name is always a scalar, so it has no children to iterate over.
+  subroutine begin_name(this, it)
+    class(name_view), intent(in) :: this
+    class(child_iterator), allocatable, intent(out) :: it
+  end subroutine begin_name
 
   logical function matches(value, allowed)
     class(instance_view), intent(in) :: value
@@ -453,7 +467,8 @@ contains
     class(instance_view), pointer :: item
     integer :: j, k, child
     integer(int64) :: count
-    character(:), allocatable :: key
+    character(:), allocatable, target :: key
+    type(name_view) :: name
 
     associate (obj => node%object, source => rules%resources(node%resource_id)%source)
       if (allocated(obj%required)) then
@@ -485,6 +500,15 @@ contains
       call value%begin(it)
       do while (.not.it%at_end())
         key = it%name()
+        if (obj%property_names /= 0) then
+          name%tag = string_tag
+          name%text => key
+          call evaluate(rules, obj%property_names, name, path//token(key), result)
+          if (allocated(result%error)) then
+            result%error%message = result%error%message//' (property name)'
+            return
+          end if
+        end if
         child = obj%additional
         if (allocated(obj%properties%names)) then
           j = lookup(obj%properties%names, key)
