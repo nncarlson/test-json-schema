@@ -1,5 +1,10 @@
 submodule (json_schema) validate_view_impl
 
+  use iso_fortran_env, only: int64
+  use ieee_arithmetic, only: ieee_is_finite
+  use schema_instance, only: child_iterator, null_tag, bool_tag, number_tag, string_tag, array_tag, object_tag
+  use schema_paths, only: token, index_token, lookup
+  use schema_operands, only: compare, divisible, equal, contains_value, find_duplicate
   implicit none
 
   ! All adapters supply member names as character strings. Borrow the

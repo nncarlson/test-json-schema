@@ -256,6 +256,33 @@ Both `object_member` and `array_element` contain an allocatable polymorphic
 
 ## Compilation and evaluation
 
+### Source organization
+
+```text
+json_schema
+├── compile_impl
+│   └── compile_node_impl
+└── validate_view_impl
+```
+
+[json_schema.f90](src/json_schema.f90) declares the public types, the
+private graph representation and the interfaces implemented by the
+submodules. It also defines the validation result methods and the wrapper
+that turns a JSON DOM into an instance view.
+
+- [compile_impl](src/json_schema-compile_impl.f90) implements registration,
+  loading and compilation. It manages resources and resolves references
+  once their targets are available. Compiling from a registry links a copy
+  of the registry's graph.
+- [compile_node_impl](src/json_schema-compile_node_impl.f90) translates
+  each schema into a node and recursively compiles its subschemas. The
+  interface for `compile_node` lives in `compile_impl`, so only the
+  compiler and its descendants can call it.
+- [validate_view_impl](src/json_schema-validate_view_impl.f90) evaluates
+  the compiled graph through the instance view shared by all adapters.
+
+### Data flow
+
 ```text
  Schema JSON                       Input DOM        Petaca sublist
       │                                │                  │
@@ -274,9 +301,8 @@ Both `object_member` and `array_element` contain an allocatable polymorphic
 
 The schema DOM is needed only during compilation. The generic
 `schema%validate(value, result)` accepts a DOM or a view. The DOM overload
-constructs the view internally. [json_schema-validate_view_impl.f90](src/json_schema-validate_view_impl.f90)
-implements the shared traversal in a submodule of `json_schema`. Neither
-the graph nor the result retains the view.
+constructs the view internally. Neither the graph nor the result retains
+the view.
 
 ### Instance access
 

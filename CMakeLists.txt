@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.18)
 project(json_schema LANGUAGES Fortran C)
 add_library(json_schema vendor/fyajl_parser_type.F90 vendor/json.F90 src/schema_file.c src/schema_uri.f90
   src/schema_paths.f90 src/schema_instance.F90 src/json_instance.f90 src/schema_operands.f90 src/json_schema.f90
-  src/json_schema-validate_view_impl.f90)
+  src/json_schema-compile_impl.f90 src/json_schema-compile_node_impl.f90 src/json_schema-validate_view_impl.f90)
 
 # Compiler bug workarounds
 set_source_files_properties(src/json_schema-validate_view_impl.f90 PROPERTIES Fortran_PREPROCESS ON)
