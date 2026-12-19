@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Fixed-cell solution probes",
+  "type": "object",
+  "propertyNames": {"pattern": "^[A-Za-z0-9_-]+$"},
+  "additionalProperties": {
+    "type": "object",
+    "properties": {
+      "cell-id": {"type": "integer", "description": "External/pedigree cell ID."},
+      "point": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2,
+        "description": "Select the nearest geometric centroid, resolving ties by external cell ID."},
+      "fields": {"type": "array", "items": {"type": "string", "minLength": 1},
+        "minItems": 1, "uniqueItems": true}
+    },
+    "required": ["fields"],
+    "oneOf": [{"required": ["cell-id"]}, {"required": ["point"]}],
+    "additionalProperties": false
+  }
+}

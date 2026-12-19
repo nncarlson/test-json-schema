@@ -1,0 +1,256 @@
+# Fortran type hierarchy
+
+The schema validator uses composition. The JSON DOM uses inheritance.
+These diagrams cover scalar assertions, container rules, composition and offline references.
+
+## Schema validator
+
+In [json_schema.f90](src/json_schema.f90), branches show owned components
+and type-bound procedures. Arrows show integer indices into arrays.
+
+```text
+schema_registry                         (public)
+├── documents : graph                   [allocatable]
+└── register()                          JSON text or DOM
+
+compiled_schema                         (public)
+│
+├── rules : graph                       [allocatable]
+│   ├── entry            : integer ──────► nodes(:)
+│   ├── scope            : integer ──────► resources(:) during compilation
+│   ├── used             : integer
+│   │
+│   ├── resources(:) : resource         [allocatable]
+│   │   ├── source       : character(:)
+│   │   ├── dialect      : character(:)
+│   │   ├── uri          : character(:)
+│   │   ├── retrieval    : character(:)
+│   │   ├── document     : integer ──────► resources(:)
+│   │   └── root         : integer ──────────┐
+│   │                                        │
+│   └── nodes(:) : schema_node          ◄────┘
+│       ├── resource_id  : integer ──────► resources(:)
+│       ├── pointer      : character(:)
+│       ├── anchor       : character(:)
+│       ├── truth        : logical      [allocatable]
+│       ├── allowed(:)   : logical      [allocatable]
+│       ├── numeric      : numeric_rules [allocatable]
+│       │   ├── present(4) : logical
+│       │   └── bound(4)   : number
+│       ├── string_length : size_rules  [allocatable]
+│       ├── constant     : operand      [allocatable]
+│       ├── choices      : operand      [allocatable]
+│       ├── object       : object_rules [allocatable]
+│       │   ├── limits      : size_rules
+│       │   ├── required(:) : member_name [allocatable]
+│       │   ├── names(:)    : member_name [allocatable]
+│       │   ├── children(:) : integer     [allocatable] ──► nodes(:)
+│       │   └── additional  : integer ────────────────────► nodes(:)
+│       ├── array        : array_rules  [allocatable]
+│       │   ├── limits      : size_rules
+│       │   ├── prefix(:)   : integer     [allocatable] ──► nodes(:)
+│       │   └── items       : integer ────────────────────► nodes(:)
+│       ├── composition  : composition_rules [allocatable]
+│       │   ├── groups(3)   : branch_group
+│       │   │   └── children(:) : integer [allocatable] ──► nodes(:)
+│       │   └── negated     : integer ────────────────────► nodes(:)
+│       └── reference    : reference_rule [allocatable]
+│           ├── text        : character(:)
+│           ├── uri         : character(:)
+│           ├── fragment    : character(:)
+│           └── target      : integer ────────────────────► nodes(:)
+│
+├── from_registry()
+├── load()
+├── compile()
+└── validate()
+
+
+validation_result                       (public)
+│
+├── valid : logical
+├── failed()
+├── message([instance])
+├── details(:) : diagnostic             [private, allocatable]
+└── error : diagnostic                  [private, allocatable]
+    ├── category         : character(:)
+    ├── code             : character(:)
+    ├── source           : character(:)
+    ├── schema_pointer   : character(:)
+    ├── instance_pointer : character(:)
+    └── message          : character(:)
+```
+
+All deferred-length character components are allocatable. `diagnostic` is
+private to validation. The `pointer` component holds the node's JSON Pointer
+within its source document.
+
+### Resources and documents
+
+The registry owns a graph of structurally checked documents. The
+`from_registry` procedure copies this graph and resolves its references
+using only registered resources. Both `load` and `compile` start with an
+empty graph and can optionally retrieve additional local documents.
+For `from_registry`, the entry node can belong to any registered resource.
+
+Each document root has a retrieval URI and a canonical URI, which can
+differ when the document declares `$id`. An embedded resource has its own
+base URI and root node. Its `document` index points back to the containing
+document's resource. JSON Pointer fragments start at the target resource
+root, while diagnostics retain the full path within the original document.
+An anchor name belongs only to the declaring node's resource.
+
+### Child links
+
+The first `used` entries of `nodes` form a directed graph. Compilation reserves
+each index before visiting children. Indices stay valid when the array grows.
+Zero denotes an absent child rule. A boolean schema, even `false`, has its
+own positive index. For example, the output schedule assertions produce
+the following tree with the sample's keyword order.
+
+```text
+[1] object, required = ["times"]
+ ├── properties["times"] ──────────► [2] array, minItems = 1
+ │                                    └── items ──► [3] number
+ ├── properties["subintervals"] ───► [4] array
+ │                                    └── items ──► [5] integer, minimum = 1
+ └── additionalProperties ─────────► [6] false
+```
+
+Each `member_name` holds a deferred-length string. In an object rule,
+`names(j)` selects `children(j)`. For arrays, `prefix(j)` applies at JSON
+index `j-1`. Both rule groups and the string length assertions use
+`size_rules` with optional lower and upper bounds of type `number`.
+The evaluator counts members, elements or Unicode code points according
+to the instance type.
+
+### Composition links
+
+The three group slots correspond to `allOf`, `anyOf` and `oneOf`. Each
+present group owns an array of child indices in branch order. The separate
+`negated` index points to the single schema under `not`, or is zero when
+absent. All these links apply to the current instance value.
+
+Each branch gets a temporary `validation_result`. A failed group can retain
+supporting diagnostics in `details`. The evaluator tracks active nodes
+at the current instance location to detect cycles. Returning from a branch
+releases its marks, so another branch can evaluate the same target.
+
+### Reference links
+
+The [README example](README.md#local-references) has four schema nodes.
+The two property schemas pass their values to the same target. The
+`maximum` assertion belongs to node 3 alone.
+
+```text
+[1] object
+ ├── scale ─────► [2] $ref ──────────────┐
+ └── fraction ──► [3] maximum = 1, $ref ─┴──► [4] positive number
+```
+
+The `$defs` map itself creates no evaluation edge. Compilation builds
+node 4 at `/$defs/positive`. After all nodes exist, the resolver looks
+up each reference by resource and fragment and sets its target index.
+The target can also be an ancestor. For example, `{"items":{"$ref":"#"}}`
+links the item schema back to the root for each successive array element.
+
+### Numeric and equality operands
+
+Each numeric bound has a presence flag and a `number` that retains the
+DOM's integer or real representation. The four slots correspond to
+`minimum`, `maximum`, `exclusiveMinimum` and `exclusiveMaximum`.
+
+[schema_instance.F90](src/schema_instance.F90) defines the shared
+`number` representation. [schema_operands.f90](src/schema_operands.f90)
+defines `operand`. Each operand owns an allocatable array of entries, one per
+JSON value in preorder. An entry's `after` index skips its entire subtree.
+For example, in `[["a"],2]` the outer array occupies entry 1, the inner
+array entry 2, the string entry 3 and the number entry 4. Entry 2 has
+`after = 4`. The evaluator can thus advance to the next enum choice without
+following pointers into the original DOM. Copying a compiled schema also
+copies its operands.
+
+## JSON DOM
+
+In [json.F90](vendor/json.F90), branches between types show Fortran
+inheritance through `extends`. Entries with a colon show data components.
+
+```text
+json_value                              (abstract)
+│
+├── json_integer
+│   └── value : integer(int64)
+│
+├── json_real
+│   └── value : real(real64)
+│
+├── json_boolean
+│   └── value : logical
+│
+├── json_string
+│   └── value : character(:)            [allocatable]
+│
+├── json_null
+│
+└── json_struct                         (abstract)
+    │
+    ├── json_object
+    │   └── first : object_member       [pointer]
+    │
+    └── json_array
+        ├── first : array_element       [pointer]
+        └── last  : array_element       [pointer]
+```
+
+Both `object_member` and `array_element` contain an allocatable polymorphic
+`class(json_value)` component. This gives the DOM its recursive structure.
+
+## Compilation and evaluation
+
+```text
+ Schema JSON                       Input DOM        Petaca sublist
+      │                                │                  │
+      ▼                                ▼                  ▼
+ class(json_value)                 json_view()    petaca_instance()
+      │                                │                  │
+      │ compile()                      └────────┬─────────┘
+      ▼                                         ▼
+ compiled_schema                         instance_view
+      │                                         │
+      └────────────────► validate_view() ◄───────┘
+                               │
+                               ▼
+                       validation_result
+```
+
+The schema DOM is needed only during compilation. The generic
+`schema%validate(value, result)` accepts a DOM or a view. The DOM overload
+constructs the view internally. [json_schema-validate_view_impl.f90](src/json_schema-validate_view_impl.f90)
+implements the shared traversal in a submodule of `json_schema`. Neither
+the graph nor the result retains the view.
+
+### Instance access
+
+The branches below show extensions of the two abstract types in
+[schema_instance.F90](src/schema_instance.F90).
+
+```text
+instance_view                       child_iterator
+├── dom_view                        ├── dom_iterator
+├── petaca_view                     ├── petaca_iterator
+└── vector_view (example)           └── vector_iterator (example)
+```
+
+A view describes one value with a JSON category and scalar fields.
+For a container, its `begin` method creates an independent iterator.
+Each iterator lends the evaluator a view of the current child. The
+evaluator finishes with that child before advancing the iterator.
+
+The [DOM adapter](src/json_instance.f90) uses the native object and array
+iterators. The [Petaca adapter](adapters/petaca_schema_adapter.f90) uses
+a list iterator or a position in a borrowed array. It exposes a matrix
+column as a vector and a vector element as a scalar. For example, JSON
+Pointer `/a/1/2` selects the Fortran element `a(3,2)`.
+
+See [the adapter contract](README.md#adapting-another-instance-representation)
+and [the vector example](test/vector_adapter.f90) for extending the evaluator.

@@ -1,0 +1,367 @@
+# Fortran JSON Schema validator
+
+The validator accepts boolean schemas, empty objects and the following
+Draft 2020-12 keywords. All applicable assertions must pass.
+
+- `type` accepts one standard name or a nonempty array of distinct names.
+  An integral real such as 2.0 satisfies `integer`.
+- `minimum`, `maximum`, `exclusiveMinimum` and `exclusiveMaximum` take
+  numeric bounds. They apply only to numbers. Include `"type":"number"`
+  to reject other values.
+- `minLength` and `maxLength` count Unicode code points in decoded strings.
+  For example, `"\u00e9"` counts as one and `"e\u0301"` counts as two.
+  Trailing spaces count. Other JSON types pass these assertions.
+  Applications constructing a DOM directly should supply valid UTF-8.
+- `const` accepts any JSON value. Equality compares objects by member name
+  and value, arrays in order and decoded strings exactly. Booleans are
+  distinct from numbers.
+- `enum` accepts an array of alternatives using the same equality rules.
+  Repeated values are allowed. An empty array rejects every instance.
+- For objects, `properties` validates named members when present.
+  `required` lists mandatory names. `additionalProperties` applies a schema
+  to all other members, with `false` rejecting them. `minProperties` and
+  `maxProperties` count all members.
+- For arrays, `prefixItems` gives a schema for each initial position.
+  `items` covers remaining positions, or every position when the prefix
+  is absent. Use `minItems` and `maxItems` to constrain length.
+
+These object and array rules apply recursively. Use `type` to require the
+corresponding container. Size bounds must be nonnegative integers.
+
+Numeric comparisons preserve the distinction between adjacent int64 values
+even beyond 2^53. They operate on the DOM's int64 and real64 values.
+Decimal rounding during parsing can affect equality and bounds.
+
+## Composition
+
+Composition applies each subschema to the same instance value. The first
+three keywords accept a nonempty array of schemas. `not` accepts one schema.
+
+| Keyword | Condition for success |
+| --- | --- |
+| `allOf` | Every branch matches |
+| `anyOf` | At least one branch matches |
+| `oneOf` | Exactly one branch matches |
+| `not` | The subschema fails validation |
+
+For example, `{"oneOf":[{"type":"number"},{"type":"integer"}]}` accepts
+`1.5` and rejects `2` because both branches match the integer. Changing
+`oneOf` to `anyOf` accepts both values.
+
+On failure, `result%message()` identifies the composition keyword and
+lists supporting diagnostics in branch order. An ambiguous `oneOf` lists the matching branches. A group with too
+few matches lists the failed assertions, including nested failures. Successful
+groups discard speculative failures. Runtime errors such as reference cycles
+propagate through all four keywords.
+
+## Local references
+
+`$defs` holds named subschemas. Compilation checks every definition, including
+unused ones. A `$ref` applies its target to the current instance alongside
+the other rules on the referring node. For example, both properties below
+accept positive numbers, and only `fraction` has an upper limit.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "scale": { "$ref": "#/$defs/positive" },
+    "fraction": { "$ref": "#/$defs/positive", "maximum": 1 }
+  },
+  "$defs": {
+    "positive": { "type": "number", "exclusiveMinimum": 0 }
+  }
+}
+```
+
+The empty reference and `#` select the root. A JSON Pointer fragment can
+select any compiled schema, including a property or prefix item. Use
+`~0` for a tilde, `~1` for a slash within a name and URI percent escapes
+for bytes such as spaces. A missing target or a pointer into ordinary
+data fails compilation. A named fragment such as `#positive` selects a schema
+with `"$anchor": "positive"` within the same resource.
+
+Recursive references can descend into members and elements. A reference
+loop at the same instance location produces a runtime diagnostic when
+encountered. An assertion failure reports the location of the failing
+keyword in the target or referring schema.
+
+## Offline resources
+
+A document's retrieval URI supplies its initial base. A root `$id` establishes
+a canonical URI and the retrieval URI remains usable as an alias. A nested
+`$id` starts an embedded resource. Relative references use the nearest
+resource's base, and a fragment such as `#` refers to that resource's root.
+Duplicate resource identifiers and duplicate anchors in a resource are errors.
+
+The validator never fetches URIs over the network. Register documents
+explicitly or enable local file lookup. All references
+are resolved during compilation. Validation performs no file access.
+
+### In-memory registration
+
+```fortran
+use json_schema
+implicit none
+type(schema_registry) :: registry
+type(compiled_schema) :: schema
+character(:), allocatable :: errmsg
+
+call registry%register('models/input.json', &
+  '{"properties":{"scale":{"$ref":"../core/number.json#positive"}}}',errmsg)
+if (allocated(errmsg)) error stop errmsg
+call registry%register('core/number.json', &
+  '{"$anchor":"positive","type":"number","exclusiveMinimum":0}',errmsg)
+if (allocated(errmsg)) error stop errmsg
+call schema%from_registry(registry,'models/input.json',errmsg)
+if (allocated(errmsg)) error stop errmsg
+```
+
+`register` accepts JSON text or a `class(json_value)` DOM. Registration
+checks schema structure and owns the translated nodes. A failed registration
+leaves previous registrations intact. Relative registration names resolve
+against `memory:/`. Absolute URIs, including HTTPS identifiers, also work.
+The registry can therefore preserve the directory relationships of schemas
+embedded in an application at build time.
+
+`from_registry` copies the registry and links the entire collection,
+including unused definitions. All references in that collection must resolve.
+Registration order is immaterial. The compiled graph is independent of the
+registry. Register the root as well as its dependencies. Compilation
+from a registry never searches the filesystem.
+
+### Local files
+
+`schema%load('schemas/input.json',errmsg,directory='schemas')` permits
+additional local files below `schemas`. Without `directory=`, only explicitly
+supplied documents and embedded resources are available. The CLI equivalents
+are illustrated below.
+
+```sh
+validate --schema-dir schemas schemas/input.json input.json
+validate --register https://example.org/number.json schemas/number.json schemas/input.json input.json
+```
+
+Repeat `--register URI FILE` for multiple documents. In this mode the CLI
+also registers the root under its file URI. The options `--register` and
+`--schema-dir` are mutually exclusive. A root HTTPS `$id` makes relative
+references resolve against that HTTPS base, even when loaded from disk.
+Register the resolved URIs explicitly in that case.
+
+The URI implementation handles relative paths, dot segments, queries,
+percent escapes and fragments. It does not implement complete URI
+equivalence or scheme-specific validation. Filesystem lookup accepts
+query-free `file:///` URIs for regular files. It resolves symlinks before
+checking directory containment. Use a trusted, stable directory since the
+path check and Fortran OPEN are separate operations.
+
+## Build and run
+
+CMake builds the Fortran library and a file validator. A C compiler and
+POSIX `realpath` and `stat` support are needed for the filesystem helper.
+Tests require Python 3.
+Use `-DBUILD_TESTING=OFF` to build without Python.
+
+```sh
+cmake -S . -B build/local
+cmake --build build/local
+ctest --test-dir build/local --output-on-failure
+printf '%s\n' '{"type":"integer","minimum":1,"enum":[1,2,4]}' > build/local/rule.json
+printf '%s\n' '2.0' > build/local/input.json
+build/local/validate build/local/rule.json build/local/input.json
+```
+
+Pass additional input filenames to reuse the same schema. The command stops
+at the first failure. Exit codes are 0 for success, 1 for an invalid instance
+and 2 for a read, compilation or runtime error. The DOM stream reader accepts comments
+and rejects duplicate keys.
+
+## Library
+
+See the [type hierarchy diagrams](type-hierarchy.md) for schema ownership,
+DOM inheritance and the validation flow.
+
+```fortran
+use json, only: json_value, json_from_file
+use json_schema
+implicit none
+type(compiled_schema) :: schema
+character(:), allocatable :: errmsg
+type(validation_result) :: result
+class(json_value), allocatable :: input
+
+call schema%load('rule.json',errmsg)
+if (allocated(errmsg)) error stop errmsg
+call json_from_file('input.json',input,errmsg)
+if (allocated(errmsg)) error stop errmsg
+call schema%validate(input,result)
+if (.not.result%valid) print *, result%message('input.json')
+```
+
+The vendored `json` module provides `json_from_file(filename, value, errmsg)`.
+File reading, registration and compilation all leave the allocatable
+character string `errmsg` unallocated on success. On failure it contains a
+printable explanation, including the source and schema location when known.
+
+| Compilation entry point | Optional arguments in order |
+| --- | --- |
+| `schema%load(filename, errmsg)` | `directory` |
+| `schema%compile(document, errmsg)` | `source`, `base_uri`, `directory` |
+| `schema%from_registry(registry, uri, errmsg)` | None |
+
+For an existing DOM, `source` labels diagnostics and defaults to `schema`.
+The retrieval URI `base_uri` defaults to `memory:/`. Supply a file URI and
+`directory` for relative filesystem references. `load` derives that URI
+from the filename. Only `from_registry` uses registered resources.
+
+Each entry point replaces the previous schema. Compilation builds a temporary
+graph and transfers ownership on success. After a failure, calling `validate`
+reports an uncompiled schema. No pointer to either DOM is retained.
+
+Validation reads the compiled graph and returns an independent result.
+The optional argument to `result%message(instance)` labels the input and
+defaults to `instance`. The structured diagnostics are private.
+
+| Outcome | `result%valid` | `result%failed()` | `result%message()` |
+| --- | --- | --- | --- |
+| Valid | true | false | Empty string |
+| Invalid | false | false | Violations and their locations |
+| Evaluation failed | false | true | Explanation of the failure |
+
+The empty JSON Pointer denotes the root. Missing properties point to their
+containing object. Other child failures point to the offending member or
+zero-based array position.
+
+The dialect defaults to https://json-schema.org/draft/2020-12/schema and only
+that exact declaration is accepted. Title, description and $comment must be
+strings. Default accepts arbitrary data. These annotations are discarded.
+No defaults are inserted. Other keywords, including extensions and
+`multipleOf`, produce an unsupported diagnostic. Schema checking
+stops at the first error. This is a strict subset without annotation
+collection or general meta-schema checking.
+
+### Adapting another instance representation
+
+The evaluator accepts a JSON DOM directly or any extension of
+`instance_view`. An application can compile its adapter against the
+existing `json_schema` library. [The vector example](test/vector_adapter.f90)
+shows a complete adapter and test using a native Fortran array.
+
+The public types and procedure signatures are in
+[`schema_instance`](src/schema_instance.F90).
+
+1. Extend `instance_view`. Set `tag` to the JSON category. For scalars,
+   set the corresponding `boolean`, `numeric` or `text` field. Use
+   `number(integral_storage=.true., i=...)` for int64 and `number(r=...)`
+   for real64. String pointers must preserve the exact UTF-8 byte sequence.
+2. Implement `begin` to allocate an independent extension of `child_iterator`
+   positioned at the first child. The evaluator calls this only for arrays
+   and objects. Multiple branches may traverse the same container.
+3. Implement `at_end`, `next`, `name` and `value`. Only objects need to
+   supply names. Preserve trailing spaces. The iterator can reuse a single
+   child view, whose pointer must remain valid until advancement or iterator
+   destruction. Keep borrowed input storage alive and unchanged throughout
+   validation. Fortran pointer targets must outlive their use.
+4. Optionally override `mapped` for indexed member lookup or `check` to
+   diagnose values outside the JSON data model. The evaluator calls `check`
+   once on the root before trying any schema branches. The override
+   `check(this, errmsg)` returns an allocatable character string on failure.
+   Leave it unallocated on success.
+
+### Validating a Petaca component sublist
+
+To build the optional `petaca_schema_adapter` library, point CMake at a
+Petaca source checkout. The core library is the same in both builds.
+
+```sh
+cmake -S . -B build/parameters -DPETACA_SOURCE_DIR="$HOME/Codes/petaca/master"
+cmake --build build/parameters
+ctest --test-dir build/parameters --output-on-failure
+```
+
+This development configuration compiles Petaca's `parameter_list_type.F90`
+into the adapter library. Only the test executable needs Petaca's JSON reader.
+An application already building Petaca should arrange for a single copy
+of each Fortran module, including `parameter_list_type`, `json` and
+`fyajl_parser_type`, when integrating the libraries.
+
+Compile a component schema once using any of the compilation interfaces.
+Pass the component's existing sublist directly to the same evaluator used
+for a JSON DOM. For example, an initializer can begin with this check.
+
+```fortran
+subroutine init(params, schema, result)
+  use parameter_list_type, only: parameter_list
+  use petaca_schema_adapter, only: petaca_instance
+  use json_schema, only: compiled_schema, validation_result
+  type(parameter_list), intent(inout) :: params
+  type(compiled_schema), intent(in) :: schema
+  type(validation_result), intent(out) :: result
+
+  call schema%validate(petaca_instance(params), result)
+  if (.not.result%valid) return
+
+  ! Extract parameters, supply defaults and check application-specific relationships.
+end subroutine init
+```
+
+The supplied list is the root of the instance. For example, the path
+`/y-axis/intervals/0` is relative to the mesh sublist. Validation neither
+inserts defaults nor retains pointers to parameters. If the caller changes
+the list, the next validation observes its current contents.
+
+| Petaca value | Interpretation |
+| --- | --- |
+| List or sublist | Object |
+| int32 or int64 | Integer |
+| Finite real32 or real64 | Number, also an integer when mathematically integral |
+| Default logical or character | Boolean or UTF-8 string |
+| Vector | Array of scalars |
+| Matrix `a(m,n)` | Array of n arrays, each containing one column of m scalars |
+
+Petaca's reader enforces its JSON subset when it constructs the list.
+Validation uses the stored values. Integer conversions already performed
+by the reader cannot be undone. Fixed-length character elements include
+all padding in equality and code-point counts. Put common element
+constraints under `items`.
+
+Programs can also construct lists containing values outside this mapping.
+Before evaluating the schema, the adapter checks the supplied subtree for
+unsupported types and nonfinite reals, including real array elements.
+These yield a `runtime/instance` diagnostic at the offending location.
+This check also applies to members the schema leaves unconstrained.
+
+See [the parameter tests](test/parameters.f90) for examples comparing the
+two readers and revalidating a modified mesh sublist.
+
+## Direction
+
+The 30 reference schemas contain 268 type declarations, 91 properties maps,
+84 required lists, 73 additionalProperties rules and 95 numeric bounds.
+Of 158 references, 99 are local and 59 use relative document paths. The
+sample directory is flat, so integration will need explicit registrations
+or a suitable directory layout and consistent base URIs.
+
+These samples were generated to document individual Truchas components.
+Their identifiers and cross-document references have yet to be verified
+as a collection. The [mesh integration test](test/mesh.py) loads the
+original mesh schema and exercises both external and generated meshes.
+It checks schema acceptance and diagnostic locations. Truchas still
+needs to check file contents, coordinate ordering and the relationship
+between breakpoint and interval counts.
+
+## Source snapshots
+
+- vendor/fyajl_parser_type.F90 comes from nncarlson/fyajl v2.1
+  (4cf1cd6cad12cb80022a989483ac2f9f96158797). See vendor/LICENSE.fyajl.
+- vendor/json.F90 comes from the private fjson checkout at
+  50f10e8c69a4cd727bb6796f25821e0b049576a0. Local changes preserve
+  significant trailing spaces in keys and avoid a leaked temporary in
+  GNU Fortran when constructing string values.
+- test/official contains the boolean, type, numeric bound, string length, equality,
+  object, array, composition, reference, id and anchor fixtures selected from
+  json-schema-org/JSON-Schema-Test-Suite, validation/tests at
+  b529d5fbf5e200f4723c3a7f895ca1e8aeb07572, with its license.
+  The test driver skips groups limited to earlier drafts and reports
+  groups requiring unsupported keywords. It also checks the Truchas
+  output schedule with its original `$id`.
