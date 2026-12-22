@@ -40,7 +40,7 @@ def installed(directory):
     return ["--schema-dir", directory, directory / "models/vof" / root]
 
 
-def check(options, status, *messages):
+def check(input_file, options, status, *messages):
     run = subprocess.run([sys.argv[1], *options, input_file], capture_output=True, text=True, timeout=15)
     if run.returncode != status or any(message not in run.stderr for message in messages):
         raise AssertionError((options, status, messages, run.returncode, run.stderr))
@@ -57,21 +57,22 @@ data = {
     "time-stepping": {"time-step": 0.01},
 }
 
-with tempfile.TemporaryDirectory() as tmp:
-    directory = Path(tmp).resolve()
-    input_file = directory / "input.json"
-    input_file.write_text(json.dumps(data))
-    check(registered(dependencies[:-1]), 2, "reference/unresolved", "region_func.schema.json#",
-          "https://truchas.org/core/scalar_func.schema.json")
-    check(registered(reversed(dependencies)), 0)
-
-    for options in (registered(dependencies), installed(directory / "schema tree")):
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as tmp:
+        directory = Path(tmp).resolve()
+        input_file = directory / "input.json"
         input_file.write_text(json.dumps(data))
-        check(options, 0)
-        input_file.write_text(json.dumps({**data, "time-stepping": {"time-step": 0}}))
-        check(options, 1, f"{input_file}#/time-stepping/time-step\ninvalid/exclusiveMinimum ",
-              "vof_time_stepping.schema.json#/properties/time-step/exclusiveMinimum ")
-        bad = {"type": "implicit", "function": {"type": "constant", "value": "bad"}}
-        input_file.write_text(json.dumps({**data, "initial-regions": {"fluid": bad}}))
-        check(options, 1, f"{input_file}#/initial-regions/fluid/function/value\ninvalid/type ",
-              "scalar_func.schema.json#/$defs/constant/properties/value/type ")
+        check(input_file, registered(dependencies[:-1]), 2, "reference/unresolved", "region_func.schema.json#",
+              "https://truchas.org/core/scalar_func.schema.json")
+        check(input_file, registered(reversed(dependencies)), 0)
+
+        for options in (registered(dependencies), installed(directory / "schema tree")):
+            input_file.write_text(json.dumps(data))
+            check(input_file, options, 0)
+            input_file.write_text(json.dumps({**data, "time-stepping": {"time-step": 0}}))
+            check(input_file, options, 1, f"{input_file}#/time-stepping/time-step\ninvalid/exclusiveMinimum ",
+                  "vof_time_stepping.schema.json#/properties/time-step/exclusiveMinimum ")
+            bad = {"type": "implicit", "function": {"type": "constant", "value": "bad"}}
+            input_file.write_text(json.dumps({**data, "initial-regions": {"fluid": bad}}))
+            check(input_file, options, 1, f"{input_file}#/initial-regions/fluid/function/value\ninvalid/type ",
+                  "scalar_func.schema.json#/$defs/constant/properties/value/type ")

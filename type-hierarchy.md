@@ -337,6 +337,8 @@ into a member or array item gives the child its own context. For example,
 a recursive schema can visit the same node at both the root and `/0`.
 The evaluator allocates the flags only when needed and reuses their
 storage across siblings after clearing the marks from each traversal.
+Each flag occupies one byte on the four tested compilers. See the
+[cycle-detection comparison](test/cycle_benchmark.md) for the tradeoffs.
 
 The private extension currently inherits all its fields. It lets the
 evaluator add branch-specific data later without changing the public type.

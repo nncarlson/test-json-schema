@@ -1,24 +1,22 @@
 # To-do
 
+## Release documentation and testing
+
+- [ ] Write a Draft 2020-12 meta-schema for the supported subset. Verify
+  that the library can compile it and that it validates itself. Compare
+  its results with the compiler's structural checks on valid and malformed
+  schemas. Keep compilation independent of a meta-schema validation pass.
+
+  Document exclusions explicitly alongside the meta-schema. List unsupported
+  keywords, restrictions such as integer-valued `multipleOf` divisors,
+  numeric and URI limitations, and the rejection of unknown keywords.
+  Identify checks that require compilation, such as resolving references
+  and detecting conflicting resource identities.
+
 ## Consolidation
 
-- [ ] Compare cycle-detection strategies in
-  [validate_view_impl](src/json_schema-validate_view_impl.f90).
-
-  `evaluation_context%active` currently allocates one logical per occupied
-  graph node when cycle detection is needed. Nested instance locations can
-  keep several such arrays alive at once. Siblings reuse the storage.
-
-  Compare the current flags with a stack of active node indices per
-  instance location. A stack would allow `evaluate_node` to restore the
-  entry depth on return without retracing reference chains, but membership
-  checks would take linear time. Also consider 8-bit flags if supported
-  across the compiler toolchains.
-
-  Measure peak memory and validation time for representative inputs,
-  large schemas, deeply nested instances and long reference chains.
-  Verify that cycles at the same location are still detected and that
-  sibling branches and recursive descent can revisit a node.
+- [x] Compare cycle-detection strategies. Retain indexed flags with a
+  compact logical kind. See the [measurements and benchmark](test/cycle_benchmark.md).
 
 - [ ] Revisit how `instance_view` represents JSON value types. Compare the
   current tag and scalar components with a Fortran type hierarchy for

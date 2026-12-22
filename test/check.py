@@ -395,6 +395,8 @@ with tempfile.TemporaryDirectory() as directory:
     rule = json.dumps({"$ref": "#/$defs/0", "$defs": chain})
     check(rule, "7", 0)
     check(rule, "8", 1, "invalid/const", "/$defs/100/const")
+    chain["100"] = {"$ref": "#/$defs/42"}
+    check(json.dumps({"$ref": "#/$defs/0", "$defs": chain}), "7", 2, "runtime/cycle", "/$defs/100/$ref")
 
     for key in composition[:3]:
         check(json.dumps({key: []}), "1", 2, "schema/empty", "/" + key)

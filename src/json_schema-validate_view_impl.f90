@@ -1,11 +1,16 @@
 submodule (json_schema) validate_view_impl
 
-  use iso_fortran_env, only: int64
+  use iso_fortran_env, only: int8, int64, logical_kinds
   use ieee_arithmetic, only: ieee_is_finite
   use schema_instance, only: child_iterator, null_tag, bool_tag, number_tag, string_tag, array_tag, object_tag
   use schema_paths, only: token, index_token, lookup
   use schema_operands, only: compare, divisible, equal, contains_value, find_duplicate
   implicit none
+
+  ! Each active array has one flag per graph node. Our compilers use
+  ! one byte for logical(int8), but an integer kind need not be a logical
+  ! kind on other processors.
+  integer, parameter :: flag_kind = merge(int8, kind(.true.), any(logical_kinds == int8))
 
   ! An evaluation_context tracks the current location in the input data
   ! and the schema nodes actively being evaluated at that location.
@@ -14,7 +19,7 @@ submodule (json_schema) validate_view_impl
   ! a new context.
   type evaluation_context
     character(:), allocatable :: path  ! JSON Pointer into the instance
-    logical, allocatable :: active(:)  ! graph nodes on the current evaluation path
+    logical(flag_kind), allocatable :: active(:)  ! graph nodes on the current evaluation path
   end type
 
   ! Private validation procedures return an evaluation_result. This extends
@@ -158,7 +163,7 @@ contains
         ! Only edges to schemas applied at this location can close a cycle.
         if (.not.allocated(node%reference) .and. .not.allocated(node%composition) .and. &
             .not.allocated(node%conditional) .and. .not.allocated(node%dependent_schemas)) exit
-        if (.not.allocated(context%active)) allocate(context%active(rules%used), source=.false.)
+        if (.not.allocated(context%active)) allocate(context%active(rules%used), source=.false._flag_kind)
         context%active(current) = .true.
 
         ! All triggered schemas apply to this object at its current path.
