@@ -331,9 +331,18 @@ containing object. Other child failures point to the offending member or
 zero-based array position.
 
 The dialect defaults to https://json-schema.org/draft/2020-12/schema and only
-that exact declaration is accepted. Title, description and $comment must be
-strings. Default accepts arbitrary data. These annotations are discarded.
-No defaults are inserted. Other keywords, including extensions,
+that exact declaration is accepted. The compiler checks the form of
+metadata and comments, then discards them.
+
+| Keywords | Accepted value |
+|---|---|
+| `title`, `description`, `$comment` | String |
+| `deprecated`, `readOnly`, `writeOnly` | Boolean |
+| `examples` | Array of arbitrary JSON values, possibly empty |
+| `default` | Any JSON value |
+
+These keywords do not affect validation. The evaluator never inserts
+defaults or enforces access restrictions. Other keywords, including extensions,
 produce an unsupported diagnostic. Schema checking
 stops at the first error. This is a strict subset without annotation
 collection or general meta-schema checking.

@@ -91,6 +91,21 @@ contains
           class default
             errmsg = compilation_error('schema/annotation', source, path, 'Expected a string')
           end select
+        case ('deprecated!', 'readOnly!', 'writeOnly!')
+          select type (v => it%value())
+          type is (json_boolean)
+          class default
+            errmsg = compilation_error('schema/annotation', source, path, 'Expected a boolean')
+          end select
+        case ('examples!')
+          ! Array elements are instance data, even when they look like schemas.
+          select type (v => it%value())
+          type is (json_array)
+          class default
+            errmsg = compilation_error('schema/annotation', source, path, 'Expected an array')
+          end select
+        case ('default!')
+          ! Arbitrary instance data. No default insertion or annotation collection.
         case ('allOf!', 'anyOf!', 'oneOf!')
           if (.not.allocated(node%composition)) allocate(node%composition)
           k = findloc(group_names, key, dim=1)
@@ -122,8 +137,6 @@ contains
             errmsg = compilation_error('schema/reference', source, path, &
                 'Expected a URI reference string')
           end select
-        case ('default!')
-          ! Arbitrary instance data. No default insertion or annotation collection.
         case ('minimum!', 'maximum!', 'exclusiveMinimum!', 'exclusiveMaximum!')
           if (.not.allocated(node%numeric)) allocate(node%numeric)
           k = findloc(bound_names, key, dim=1)

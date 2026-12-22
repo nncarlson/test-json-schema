@@ -101,6 +101,10 @@ with tempfile.TemporaryDirectory() as directory:
         ({"x/~": True}, "unsupported/keyword", "/x~1~0"),
         ({"type ": "string"}, "unsupported/keyword", "/type "),
         ({"title": 4}, "schema/annotation", "/title"),
+        ({"examples": {}}, "schema/annotation", "/examples"),
+        ({"properties": {"a/b": {"deprecated": 1}}}, "schema/annotation", "/properties/a~1b/deprecated"),
+        ({"readOnly": "true"}, "schema/annotation", "/readOnly"),
+        ({"writeOnly": None}, "schema/annotation", "/writeOnly"),
         ({"$schema": 1}, "schema/dialect", "/$schema"),
         ({"type": [], "$schema": "urn:other"}, "unsupported/dialect", "/$schema"),
     ]:
@@ -108,6 +112,12 @@ with tempfile.TemporaryDirectory() as directory:
     check("{", "null", 2, "read/json")
     check("true", "[", 2, "read/json")
     check("{}", "false", 0)
+    # Metadata supplies no assertions and examples are never compiled as schemas.
+    check('{"examples":[],"deprecated":false,"readOnly":false,"writeOnly":false}', "null", 0)
+    annotated = '{"examples":[null,1,1,{"$ref":"missing.json"}],"deprecated":true,' \
+                '"readOnly":true,"writeOnly":true,"type":"string"}'
+    check(annotated, '"other"', 0)
+    check(annotated, "1", 1, "invalid/type", "/type")
     # Divisibility is exact for the stored int64 or integer-valued real64.
     for divisor, valid, invalid in [
         ("6.0", ["0", "-0.0", "-12", "18.0", "6e1", "false", "null", "[]"], ["-9", "4.5", "6.000000000000001"]),
