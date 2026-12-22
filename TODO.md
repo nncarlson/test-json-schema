@@ -28,6 +28,17 @@
   Compare type safety, storage and code clarity. Check whether iterators
   can reuse views efficiently when successive values have different types.
 
+## Deferred validation keywords
+
+- [ ] Revisit `unevaluatedProperties` when an application needs to reject
+  unknown properties across schemas combined with `allOf` or `$ref`.
+- [ ] Revisit `unevaluatedItems` when an array schema needs to constrain
+  positions left uncovered by other rules, including `contains`.
+
+Neither keyword appears in the 30 Truchas reference schemas. Keep reporting
+both as unsupported during compilation. The [design proposal](evaluated-locations.md)
+covers result propagation, reference traversal and tests for both keywords.
+
 ## Possible features
 
 - [ ] Consider allowing schema authors to supply custom validation messages

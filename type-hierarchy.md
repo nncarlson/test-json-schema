@@ -307,6 +307,9 @@ the view.
 
 ### Evaluation state
 
+The [proposal for evaluated properties and items](evaluated-locations.md)
+describes a deferred extension of the internal result.
+
 `evaluate_instance` sets the input path at the root or on descent into
 a member or array element. It calls `evaluate_node` to apply the schema
 at that location. Every node goes through the same sequence.
