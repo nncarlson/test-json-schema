@@ -441,24 +441,42 @@ This check also applies to members the schema leaves unconstrained.
 See [the parameter tests](test/parameters.f90) for examples comparing the
 two readers and revalidating a modified mesh sublist.
 
-## Direction
+## Truchas integration tests
 
 The 30 reference schemas contain 271 type declarations, 91 properties maps,
 84 required lists, 73 additionalProperties rules and 95 numeric bounds.
 Of 159 references, 100 are local and 59 use relative document paths. The
-sample directory is flat, so integration will need explicit registrations
-or a suitable directory layout and consistent base URIs.
+sample directory is flat. The [compilation test](test/sample_schemas.py)
+tries each sample as a root, registering its dependencies under the URIs
+obtained by resolving references against the referring documents' `$id`
+values. Matching a URI's filename to a sample file is specific to this test.
+The library itself never searches by filename.
 
 Five `propertyNames` rules appear across four files. The rules in
 `materials.schema.json` and `material_properties.schema.json` use supported
 keywords. Both rules in `material.schema.json` and the one in
 `probes.schema.json` rely on `pattern`, directly or via a reference.
 The remaining three uses of `pattern` are in `thermal_preconditioner.schema.json`.
-This is the only unsupported validation keyword in the collection.
+This is the only unsupported validation keyword in the collection. With
+the registrations above, 21 roots compile and nine encounter `pattern`
+directly or in a dependency. The compilation test uses a placeholder input
+and accepts either validation outcome after successful compilation.
 
 These samples were generated to document individual Truchas components.
-Their identifiers and cross-document references have yet to be verified
-as a collection. The [mesh integration test](test/mesh.py) loads the
+The [VOF integration test](test/vof.py) validates a complete input
+against seven documents using two offline workflows.
+
+- Register the six dependencies of `vof_2d.schema.json` (including the
+  indirect dependency `scalar_func.schema.json`) with the original files
+  and their generated identifiers. A missing registration fails compilation.
+- Load the root from a temporary installation tree with `--schema-dir`.
+  Copies omit the generated `$id` declarations so relative references use
+  the local file locations. All `$ref` values are unchanged.
+
+Both workflows check diagnostic locations for an invalid time step and
+an invalid scalar function inside a region. The original files are unchanged.
+
+The [mesh integration test](test/mesh.py) loads the
 original mesh schema and exercises both external and generated meshes.
 It checks schema acceptance and diagnostic locations. Truchas still
 needs to check file contents, coordinate ordering and the relationship
