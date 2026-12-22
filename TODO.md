@@ -27,12 +27,27 @@
 - [x] Replace the public instance tags with [typed views](type-hierarchy.md#instance-access).
   Iterators reuse storage for each supported child category.
 
-- [ ] Investigate Valgrind findings reproduced with the original and typed
-  views. LLVM 22.1.5 reports lost allocations including strings from the
-  JSON reader. Intel 2026.3 reports uninitialized reads during real-number
-  conversion. NAG 7.2 with runtime checks reports invalid reads during
-  JSON object finalization. Isolate each before attributing a cause.
-  Reproduce with the lifetime, registry, vector and Petaca test programs.
+- [x] Isolate Flang leaks and verify the workarounds on 22.1.5 and 23.1.7
+  in Debug and Release. The JSON reader explicitly deallocates polymorphic
+  values ([LLVM #237012](https://github.com/llvm/llvm-project/issues/237012)).
+  Before Flang 24, composition rules use an allocatable array of branch
+  groups ([LLVM PR #224345](https://github.com/llvm/llvm-project/pull/224345)).
+  The remaining parameter list leak is tracked in
+  [Petaca #43](https://github.com/nncarlson/petaca/issues/43).
+
+- [ ] Verify the array component fix with Flang 24. Retest without each
+  workaround as fixed runtimes become available.
+
+- [x] Trace the NAG 7.2 invalid reads in the registry and vector tests.
+  Builds 7245 and 7256 reproduce them with `-C=calls` or `-C=all`. The generated call
+  check at entry to `json_object_delete` reads `__NAGf90_procref` data
+  from the expired stack frame of `compile_node` after `it%at_end()`.
+  Valgrind reports no errors with `-g` alone or `-g -O4`.
+
+- [ ] Reduce the NAG procedure-check failure to a standalone compiler test.
+
+- [ ] Investigate Intel 2026.3 uninitialized reads during real-number
+  conversion under Valgrind (lifetime and Petaca tests).
 
 ## Deferred validation keywords
 
