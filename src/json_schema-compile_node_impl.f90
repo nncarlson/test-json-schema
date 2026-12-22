@@ -108,12 +108,12 @@ contains
         case ('default!')
           ! Arbitrary instance data. No default insertion or annotation collection.
         case ('allOf!', 'anyOf!', 'oneOf!')
-          if (.not.allocated(node%composition)) allocate(node%composition)
+          call ensure_composition(node)
           k = findloc(group_names, key, dim=1)
           call compile_list(it%value(), node%composition%groups(k)%children, &
               builder, source, path, key, errmsg)
         case ('not!')
-          if (.not.allocated(node%composition)) allocate(node%composition)
+          call ensure_composition(node)
           call compile_node(it%value(), builder, source, path, node%composition%negated, errmsg)
         case ('if!', 'then!', 'else!')
           call compile_node(it%value(), builder, source, path, child, errmsg)
@@ -206,6 +206,17 @@ contains
     builder%nodes(id) = node
 
   end procedure compile_node
+
+
+  ! Allocate the shared rules when the first composition keyword is encountered.
+  subroutine ensure_composition(node)
+    type(schema_node), intent(inout) :: node
+    if (allocated(node%composition)) return
+    allocate(node%composition)
+#ifdef FLANG_BUG20261222B
+    allocate(node%composition%groups(size(group_names)))
+#endif
+  end subroutine ensure_composition
 
 
   subroutine set_anchor(node, value, source, path, errmsg)

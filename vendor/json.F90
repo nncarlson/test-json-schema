@@ -308,6 +308,10 @@ contains
   !! recursive finalization from deallocating more than it should.
   recursive subroutine object_member_delete (this)
     type(object_member), intent(inout) :: this
+#ifdef FLANG_ISSUE237012
+    ! Explicit deallocation releases allocatable components of the dynamic type.
+    if (allocated(this%value)) deallocate(this%value)
+#endif
     if (associated(this%next)) deallocate(this%next)
   end subroutine object_member_delete
 
@@ -445,6 +449,9 @@ contains
   !! recursive finalization from deallocating more than it should.
   recursive subroutine array_element_delete (this)
     type(array_element), intent(inout) :: this
+#ifdef FLANG_ISSUE237012
+    if (allocated(this%value)) deallocate(this%value)
+#endif
     if (associated(this%next)) deallocate(this%next)
   end subroutine array_element_delete
 

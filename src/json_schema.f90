@@ -129,7 +129,12 @@ module json_schema
   end type
 
   type composition_rules
+#ifdef FLANG_BUG20261222B
+    ! Flang frees children only for the first element of a fixed-size array.
+    type(branch_group), allocatable :: groups(:)
+#else
     type(branch_group) :: groups(size(group_names))
+#endif
     integer :: negated = 0  ! index into graph%nodes, 0 means "not" is absent
   end type
 

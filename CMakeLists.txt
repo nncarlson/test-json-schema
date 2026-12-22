@@ -5,9 +5,16 @@ add_library(json_schema vendor/fyajl_parser_type.F90 vendor/json.F90 src/schema_
   src/json_schema-compile_impl.f90 src/json_schema-compile_node_impl.f90 src/json_schema-validate_view_impl.f90)
 
 # Compiler bug workarounds
-set_source_files_properties(src/json_schema-validate_view_impl.f90 PROPERTIES Fortran_PREPROCESS ON)
+set_source_files_properties(src/json_schema.f90 src/json_schema-compile_node_impl.f90
+  src/json_schema-validate_view_impl.f90 PROPERTIES Fortran_PREPROCESS ON)
 if(CMAKE_Fortran_COMPILER_ID STREQUAL "IntelLLVM")
   target_compile_definitions(json_schema PRIVATE INTEL_BUG20261219)
+elseif(CMAKE_Fortran_COMPILER_ID STREQUAL "LLVMFlang")
+  target_compile_definitions(json_schema PRIVATE FLANG_ISSUE237012)
+  # LLVM PR 224345 is on main but absent from the 23.1.7 runtime.
+  if(CMAKE_Fortran_COMPILER_VERSION VERSION_LESS 24)
+    target_compile_definitions(json_schema PRIVATE FLANG_BUG20261222B)
+  endif()
 endif()
 
 set(PETACA_SOURCE_DIR "" CACHE PATH "Optional Petaca checkout for parameter_list validation")
