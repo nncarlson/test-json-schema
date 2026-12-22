@@ -349,31 +349,58 @@ collection or general meta-schema checking.
 
 ### Adapting another instance representation
 
-The evaluator accepts a JSON DOM directly or any extension of
-`instance_view`. An application can compile its adapter against the
-existing `json_schema` library. [The vector example](test/vector_adapter.f90)
-shows a complete adapter and test using a native Fortran array.
+The evaluator accepts a JSON DOM or an application view. The view's
+dynamic type identifies its JSON category. An adapter needs only the
+public interfaces in [schema_instance](src/schema_instance.F90).
+See the [type hierarchy](type-hierarchy.md#instance-access) and the
+[vector adapter](test/vector_adapter.f90) for a complete example.
 
-The public types and procedure signatures are in
-[`schema_instance`](src/schema_instance.F90).
+Scalar values use the same four types in every adapter.
 
-1. Extend `instance_view`. Set `tag` to the JSON category. For scalars,
-   set the corresponding `boolean`, `numeric` or `text` field. Use
-   `number(integral_storage=.true., i=...)` for int64 and `number(r=...)`
-   for real64. String pointers must preserve the exact UTF-8 byte sequence.
-2. Implement `begin` to allocate an independent extension of `child_iterator`
-   positioned at the first child. The evaluator calls this only for arrays
-   and objects. Multiple branches may traverse the same container.
-3. Implement `at_end`, `next`, `name` and `value`. Only objects need to
-   supply names. Preserve trailing spaces. The iterator can reuse a single
-   child view, whose pointer must remain valid until advancement or iterator
-   destruction. Keep borrowed input storage alive and unchanged throughout
-   validation. Fortran pointer targets must outlive their use.
-4. Optionally override `mapped` for indexed member lookup or `check` to
-   diagnose values outside the JSON data model. The evaluator calls `check`
-   once on the root before trying any schema branches. The override
-   `check(this, errmsg)` returns an allocatable character string on failure.
-   Leave it unallocated on success.
+| View | What to supply |
+|---|---|
+| `null_view` | No components |
+| `boolean_view` | A logical `value` |
+| `number_view` | A `value` of type `number`, using `number(integral_storage=.true., i=...)` for int64 or `number(r=...)` for real64 |
+| `string_view` | A `value` pointer to the exact UTF-8 bytes, including trailing spaces |
+
+A scalar can be validated directly. For example, with `string_view`
+imported from `schema_instance` and a compiled schema, validate a borrowed string as follows.
+
+```fortran
+character(4), target :: label
+type(string_view) :: text
+
+label = 'mesh'
+text%value => label
+call schema%validate(text, result)
+```
+
+For containers, use the following adapter contract.
+
+1. Extend `object_view` or `array_view`. Both inherit the deferred `begin`
+   binding from `container_view`. Each call must allocate an independent
+   extension of `child_iterator` positioned at the first child. Multiple
+   schema branches can traverse the same container.
+2. Implement `at_end`, `next`, `name` and `value`. Only objects are asked
+   for names. Preserve their exact length. Return a `class(instance_view)`
+   pointer from `value`. Keep the child valid until the iterator advances
+   or is destroyed. A homogeneous vector can reuse one `number_view`.
+   A mixed container can keep one slot per possible child type.
+3. Keep borrowed input storage alive and unchanged throughout validation.
+   The evaluator calls `check(this, errmsg)` once on the root. Override it
+   if your representation can contain unsupported data, checking all
+   descendants and returning an allocated error string on failure.
+   The default check verifies the root category and requires an associated
+   string pointer for a string root.
+4. Object adapters can override `mapped` for indexed member lookup. The
+   default implementation scans an independent iterator.
+
+**Migrating an adapter.** Replace integer tags and the scalar fields on
+`instance_view` with the types above. Callers using `schema%validate` on
+a JSON DOM or `petaca_instance(list)` need no changes. The former
+`json_instance` helper `json_view(value)` has been replaced internally
+by reusable view storage. Pass the DOM directly to `schema%validate`.
 
 ### Validating a Petaca component sublist
 

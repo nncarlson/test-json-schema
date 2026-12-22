@@ -7,20 +7,39 @@ module json_instance
   implicit none
   private
 
-  public :: json_view
+  public :: dom_views
 
-  type, extends(instance_view) :: dom_view
-    type(json_object_iterator) :: object
-    type(json_array_iterator) :: array
+  type, extends(object_view) :: dom_object
+    type(json_object_iterator) :: first
   contains
-    procedure :: begin
+    procedure :: begin => begin_object
+  end type
+
+  type, extends(array_view) :: dom_array
+    type(json_array_iterator) :: first
+  contains
+    procedure :: begin => begin_array
+  end type
+
+  ! Reuse a slot for each possible dynamic type. A root evaluation owns
+  ! its slots locally. Each iterator owns a separate set for its children.
+  type :: dom_views
+    private
+    type(null_view) :: empty
+    type(boolean_view) :: boolean
+    type(number_view) :: numeric
+    type(string_view) :: string
+    type(dom_object) :: object
+    type(dom_array) :: array
+  contains
+    procedure :: get
   end type
 
   type, extends(child_iterator) :: dom_iterator
     logical :: is_object
     type(json_object_iterator) :: object
     type(json_array_iterator) :: array
-    type(dom_view) :: current
+    type(dom_views) :: current
   contains
     procedure :: at_end
     procedure :: next
@@ -30,47 +49,63 @@ module json_instance
 
 contains
 
-  function json_view(value) result(view)
+  ! Both the slots and the DOM must outlive the returned pointer.
+  function get(this, value) result(view)
+    class(dom_views), target, intent(inout) :: this
     class(json_value), target, intent(in) :: value
-    type(dom_view) :: view
+    class(instance_view), pointer :: view
 
-    select type (value)
+    select type (item => value)
     type is (json_object)
-      view%tag = object_tag
-      view%object = json_object_iterator(value)
+      this%object%first = json_object_iterator(item)
+      view => this%object
     type is (json_array)
-      view%tag = array_tag
-      view%array = json_array_iterator(value)
+      this%array%first = json_array_iterator(item)
+      view => this%array
     type is (json_integer)
-      view%tag = number_tag
-      view%numeric = number(integral_storage=.true., i=value%value)
+      this%numeric%value = number(integral_storage=.true., i=item%value)
+      view => this%numeric
     type is (json_real)
-      view%tag = number_tag
-      view%numeric = number(r=value%value)
+      this%numeric%value = number(r=item%value)
+      view => this%numeric
     type is (json_boolean)
-      view%tag = bool_tag
-      view%boolean = value%value
+      this%boolean%value = item%value
+      view => this%boolean
     type is (json_string)
-      view%tag = string_tag
-      view%text => value%value
+      this%string%value => item%value
+      view => this%string
     type is (json_null)
-      view%tag = null_tag
+      view => this%empty
+    class default
+      nullify(view)
     end select
-  end function json_view
+  end function get
 
 
-  subroutine begin(this, it)
-    class(dom_view), intent(in) :: this
+  subroutine begin_object(this, it)
+    class(dom_object), intent(in) :: this
     class(child_iterator), allocatable, intent(out) :: it
 
     allocate(dom_iterator :: it)
     select type (it)
     type is (dom_iterator)
-      it%is_object = this%tag == object_tag
-      it%object = this%object
-      it%array = this%array
+      it%is_object = .true.
+      it%object = this%first
     end select
-  end subroutine begin
+  end subroutine begin_object
+
+
+  subroutine begin_array(this, it)
+    class(dom_array), intent(in) :: this
+    class(child_iterator), allocatable, intent(out) :: it
+
+    allocate(dom_iterator :: it)
+    select type (it)
+    type is (dom_iterator)
+      it%is_object = .false.
+      it%array = this%first
+    end select
+  end subroutine begin_array
 
 
   logical function at_end(this)
@@ -113,8 +148,7 @@ contains
     else
       item => this%array%value()
     end if
-    this%current = json_view(item)
-    view => this%current
+    view => this%current%get(item)
   end function child_value
 
 end module json_instance

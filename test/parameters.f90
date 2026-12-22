@@ -80,6 +80,10 @@ program parameter_test
   call both('{"materials":{"Cu":1,"VOID":2}}', .false., '/materials/VOID', '/properties/materials/propertyNames/not')
   call both('{"materials":{"Cu":false}}', .false., '/materials/Cu', '/properties/materials/additionalProperties/type')
 
+  ! Each new child replaces the previous array view, including its rank.
+  call compile('{"const":{"v":[1,2],"m":[[3,4],[5,6]],"w":["a","b"],"s":{"x":false}}}')
+  call both('{"v":[1,2],"m":[[3,4],[5,6]],"w":["a","b"],"s":{"x":false}}', .true.)
+
   ! Programmatic parameters include kinds outside the JSON reader's defaults.
   call values%set('large', 9007199254740993_int64)
   call values%set('short', [1_int32, 2_int32])

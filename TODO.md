@@ -18,13 +18,21 @@
 - [x] Compare cycle-detection strategies. Retain indexed flags with a
   compact logical kind. See the [measurements and benchmark](test/cycle_benchmark.md).
 
-- [ ] Revisit how `instance_view` represents JSON value types. Compare the
-  current tag and scalar components with a Fortran type hierarchy for
-  JSON values. Consider representation-specific extensions of object and
-  array views that implement `begin` for each adapter.
+- [ ] Revisit `logical(logical8)` for cycle-detection flags in a few years.
+  When the supported compiler versions provide `logical8` in
+  `iso_fortran_env`, replace the `int8`-based `flag_kind` selection in
+  [validate_view_impl](src/json_schema-validate_view_impl.f90). Verify
+  one-byte storage and run the compiler test matrix before switching.
 
-  Compare type safety, storage and code clarity. Check whether iterators
-  can reuse views efficiently when successive values have different types.
+- [x] Replace the public instance tags with [typed views](type-hierarchy.md#instance-access).
+  Iterators reuse storage for each supported child category.
+
+- [ ] Investigate Valgrind findings reproduced with the original and typed
+  views. LLVM 22.1.5 reports lost allocations including strings from the
+  JSON reader. Intel 2026.3 reports uninitialized reads during real-number
+  conversion. NAG 7.2 with runtime checks reports invalid reads during
+  JSON object finalization. Isolate each before attributing a cause.
+  Reproduce with the lifetime, registry, vector and Petaca test programs.
 
 ## Deferred validation keywords
 

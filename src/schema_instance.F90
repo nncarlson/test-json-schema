@@ -7,7 +7,8 @@ module schema_instance
   private
 
   public :: instance_view, child_iterator, number
-  public :: null_tag, bool_tag, number_tag, string_tag, array_tag, object_tag
+  public :: null_view, boolean_view, number_view, string_view
+  public :: container_view, object_view, array_view
 
   ! Preserve the storage kind distinction for mixed integer/real comparisons.
   type number
@@ -16,20 +17,43 @@ module schema_instance
     real(real64) :: r = 0
   end type
 
-  integer, parameter :: null_tag=1, bool_tag=2, number_tag=3, string_tag=4, array_tag=5, object_tag=6
-
-  ! A view supplies a JSON category and the corresponding scalar value.
-  ! For objects and arrays, begin returns an independent iterator at the
-  ! first child. A branch can therefore traverse a container repeatedly.
+  ! The dynamic type identifies the JSON category. The root view can
+  ! check the entire input for representation errors before evaluation.
   type, abstract :: instance_view
-    integer :: tag = 0
-    logical :: boolean = .false.
-    type(number) :: numeric
-    character(:), pointer :: text => null()
   contains
-    procedure(begin_children), deferred :: begin
-    procedure :: mapped
     procedure :: check
+  end type
+
+  ! All adapters share these scalar views. Strings borrow the caller's
+  ! storage, including trailing spaces, for the lifetime of the view.
+  type, extends(instance_view) :: null_view
+  end type
+
+  type, extends(instance_view) :: boolean_view
+    logical :: value = .false.
+  end type
+
+  type, extends(instance_view) :: number_view
+    type(number) :: value
+  end type
+
+  type, extends(instance_view) :: string_view
+    character(:), pointer :: value => null()
+  end type
+
+  ! Each traversal starts with an independent iterator. Adapters extend
+  ! object_view or array_view to supply the underlying container storage.
+  type, abstract, extends(instance_view) :: container_view
+  contains
+    procedure(begin), deferred :: begin
+  end type
+
+  type, abstract, extends(container_view) :: object_view
+  contains
+    procedure :: mapped
+  end type
+
+  type, abstract, extends(container_view) :: array_view
   end type
 
   ! The evaluator owns each iterator. The iterator lends its current
@@ -37,37 +61,37 @@ module schema_instance
   ! concrete child view inside the iterator, even for large arrays.
   type, abstract :: child_iterator
   contains
-    procedure(finished), deferred :: at_end
-    procedure(advance), deferred :: next
-    procedure(member_name), deferred :: name
-    procedure(current_value), deferred :: value
+    procedure(at_end), deferred :: at_end
+    procedure(next),   deferred :: next
+    procedure(name),   deferred :: name
+    procedure(value),  deferred :: value
   end type
 
   abstract interface
-    subroutine begin_children(this, it)
-      import instance_view, child_iterator
-      class(instance_view), intent(in) :: this
+    subroutine begin(this, it)
+      import container_view, child_iterator
+      class(container_view), intent(in) :: this
       class(child_iterator), allocatable, intent(out) :: it
     end subroutine
 
-    logical function finished(this)
+    logical function at_end(this)
       import child_iterator
       class(child_iterator), intent(in) :: this
     end function
 
-    subroutine advance(this)
+    subroutine next(this)
       import child_iterator
       class(child_iterator), intent(inout) :: this
     end subroutine
 
     ! Called for object members only. Preserve the exact key length.
-    function member_name(this) result(key)
+    function name(this) result(key)
       import child_iterator
       class(child_iterator), intent(in) :: this
       character(:), allocatable :: key
     end function
 
-    function current_value(this) result(view)
+    function value(this) result(view)
       import instance_view, child_iterator
       class(child_iterator), target, intent(inout) :: this
       class(instance_view), pointer :: view
@@ -82,14 +106,23 @@ contains
     class(instance_view), intent(in) :: this
     character(:), allocatable, intent(out) :: errmsg
 
-    if (this%tag < null_tag .or. this%tag > object_tag) &
-        errmsg = 'Invalid instance category'
+    select type (this)
+    class is (null_view)
+    class is (boolean_view)
+    class is (number_view)
+    class is (string_view)
+      if (.not.associated(this%value)) errmsg = 'Missing string storage'
+    class is (array_view)
+    class is (object_view)
+    class default
+      errmsg = 'Invalid instance category'
+    end select
   end subroutine check
 
 
   ! Adapters with indexed object access can override the linear search.
   logical function mapped(this, key)
-    class(instance_view), intent(in) :: this
+    class(object_view), intent(in) :: this
     character(*), intent(in) :: key
     class(child_iterator), allocatable :: it
     character(:), allocatable :: member

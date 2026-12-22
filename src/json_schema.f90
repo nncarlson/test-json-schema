@@ -327,12 +327,19 @@ contains
 
 
   subroutine validate_json(this, value, result)
-    use json_instance, only: json_view
+    use json_instance, only: dom_views
     class(compiled_schema), intent(in) :: this
     class(json_value), target, intent(in) :: value
     type(validation_result), intent(out) :: result
+    type(dom_views), target :: root
+    class(instance_view), pointer :: view
 
-    call validate_view(this, json_view(value), result)
+    view => root%get(value)
+    if (associated(view)) then
+      call validate_view(this, view, result)
+    else
+      result%error = diagnostic(category='runtime', code='instance', message='Invalid instance category')
+    end if
   end subroutine validate_json
 
 end module json_schema

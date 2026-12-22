@@ -118,6 +118,12 @@ with tempfile.TemporaryDirectory() as directory:
                 '"readOnly":true,"writeOnly":true,"type":"string"}'
     check(annotated, '"other"', 0)
     check(annotated, "1", 1, "invalid/type", "/type")
+    # One iterator changes category repeatedly. Equality and hashing also
+    # traverse nested containers, borrowing independent child views.
+    mixed = [1, "x ", False, None, {"a": [1, "y"]}, [], 2.5, "", True, {}, [2]]
+    check(json.dumps({"const": mixed, "uniqueItems": True}), json.dumps(mixed), 0)
+    check('{"uniqueItems":true}', json.dumps(mixed + [mixed[4]]), 1, "invalid/uniqueItems", "/uniqueItems")
+    check(json.dumps({"const": mixed}), json.dumps(mixed[:1] + ["x"] + mixed[2:]), 1, "invalid/const", "/const")
     # Divisibility is exact for the stored int64 or integer-valued real64.
     for divisor, valid, invalid in [
         ("6.0", ["0", "-0.0", "-12", "18.0", "6e1", "false", "null", "[]"], ["-9", "4.5", "6.000000000000001"]),

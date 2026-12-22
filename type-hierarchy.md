@@ -288,7 +288,7 @@ that turns a JSON DOM into an instance view.
  Schema JSON                       Input DOM        Petaca sublist
       │                                │                  │
       ▼                                ▼                  ▼
- class(json_value)                 json_view()    petaca_instance()
+ class(json_value)                 root%get()     petaca_instance()
       │                                │                  │
       │ compile()                      └────────┬─────────┘
       ▼                                         ▼
@@ -347,23 +347,42 @@ and moves its diagnostic allocations into the caller's result.
 
 ### Instance access
 
-The branches below show extensions of the two abstract types in
-[schema_instance.F90](src/schema_instance.F90).
+The dynamic type of an [instance_view](src/schema_instance.F90) identifies
+the JSON category. The evaluator can check any root view. It can start
+a traversal only on a container and look up names only on an object.
 
 ```text
-instance_view                       child_iterator
-├── dom_view                        ├── dom_iterator
-├── petaca_view                     ├── petaca_iterator
-├── name_view (internal)            │
-└── vector_view (example)           └── vector_iterator (example)
+instance_view (abstract)                    check()
+├── null_view
+├── boolean_view                            value : logical
+├── number_view                             value : number
+├── string_view                             value : character(:), pointer
+└── container_view (abstract)               begin() deferred
+    ├── object_view (abstract)              mapped()
+    │   ├── dom_object
+    │   └── list_view                       Petaca
+    └── array_view (abstract)
+        ├── dom_array
+        ├── parameter_array                 Petaca
+        └── vector_view                     example
+
+child_iterator (abstract)                   at_end(), next(), name(), value()
+├── dom_iterator
+├── petaca_iterator
+└── vector_iterator                         example
 ```
 
-A view describes one value with a JSON category and scalar fields.
-For a container, its `begin` method creates an independent iterator.
-Each iterator lends the evaluator a view of the current child. The
-evaluator finishes with that child before advancing the iterator.
-The evaluator's `name_view` borrows the exact string returned by `name()`.
-It has no children and needs no adapter-specific iterator.
+Each iterator lends the evaluator a pointer to its current child. Independent
+iterators own separate storage. For example, to present an array containing
+`[1, "x", 2]`, the DOM iterator lends its number view, then its string view,
+then reuses the number view. The evaluator finishes with each child before
+advancing. The same `string_view` type presents a member name when checking
+`propertyNames`.
+
+For a DOM root, `validate_json` owns a local `dom_views` variable and
+borrows the appropriate slot through `get`. Compilation uses the same
+technique to capture `const` and `enum` values. The resulting owned
+operands keep private integer tags in their flat entry arrays.
 
 The [DOM adapter](src/json_instance.f90) uses the native object and array
 iterators. The [Petaca adapter](adapters/petaca_schema_adapter.f90) uses

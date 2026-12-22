@@ -19,6 +19,10 @@ module schema_operands
   ! Keep hash arithmetic within int64 even when multiplying two residues.
   integer(int64), parameter :: modulus = 2147483647_int64
 
+  ! These tags belong to owned, homogeneous operand storage. Borrowed
+  ! instance views identify their category by dynamic type.
+  integer, parameter :: null_tag=1, bool_tag=2, number_tag=3, string_tag=4, array_tag=5, object_tag=6
+
   ! Entries are in preorder. The children of entry j occupy the half-open
   ! interval [j+1, after), so one index skips a complete nested value.
   type entry
@@ -145,8 +149,12 @@ contains
     class(instance_view), pointer :: item
 
     n = 1
-    if (value%tag /= array_tag .and. value%tag /= object_tag) return
-    call value%begin(it)
+    select type (value)
+    class is (container_view)
+      call value%begin(it)
+    class default
+      return
+    end select
     do while (.not.it%at_end())
       item => it%value()
       n = n + entry_count(item)
@@ -164,22 +172,32 @@ contains
 
     j = next
     next = next+1
-    items(j)%tag = value%tag
-    select case(value%tag)
-    case(object_tag,array_tag)
-      call value%begin(it)
+    select type (v => value)
+    class is (null_view)
+      items(j)%tag = null_tag
+    class is (container_view)
+      select type (v)
+      class is (object_view)
+        items(j)%tag = object_tag
+      class is (array_view)
+        items(j)%tag = array_tag
+      end select
+      call v%begin(it)
       do while (.not.it%at_end())
-        if (value%tag == object_tag) items(next)%key = it%name()
+        if (items(j)%tag == object_tag) items(next)%key = it%name()
         item => it%value()
         call store(item,items,next)
         call it%next()
       end do
-    case(bool_tag)
-      items(j)%boolean = value%boolean
-    case(string_tag)
-      items(j)%text = value%text
-    case(number_tag)
-      items(j)%numeric = value%numeric
+    class is (boolean_view)
+      items(j)%tag = bool_tag
+      items(j)%boolean = v%value
+    class is (string_view)
+      items(j)%tag = string_tag
+      items(j)%text = v%value
+    class is (number_view)
+      items(j)%tag = number_tag
+      items(j)%numeric = v%value
     end select
     items(j)%after = next
   end subroutine
@@ -221,10 +239,10 @@ contains
     ok = .false.
     child = j+1
     last = items(j)%after
-    if (value%tag /= items(j)%tag) return
-    select case (value%tag)
-    case (object_tag)
-      call value%begin(it)
+    select type (v => value)
+    class is (object_view)
+      if (items(j)%tag /= object_tag) return
+      call v%begin(it)
       ! Keys are unique. Advance child once per member to check cardinality,
       ! but search independently for each key because order is insignificant.
       do while (.not.it%at_end())
@@ -242,8 +260,9 @@ contains
         call it%next()
       end do
       ok = child == last
-    case (array_tag)
-      call value%begin(it)
+    class is (array_view)
+      if (items(j)%tag /= array_tag) return
+      call v%begin(it)
       do while (.not.it%at_end())
         if (child == last) return
         item => it%value()
@@ -252,14 +271,18 @@ contains
         call it%next()
       end do
       ok = child == last
-    case (bool_tag)
-      ok = value%boolean .eqv. items(j)%boolean
-    case (null_tag)
+    class is (boolean_view)
+      if (items(j)%tag /= bool_tag) return
+      ok = v%value .eqv. items(j)%boolean
+    class is (null_view)
+      if (items(j)%tag /= null_tag) return
       ok = .true.
-    case (string_tag)
-      ok = same_text(value%text, items(j)%text)
-    case (number_tag)
-      ok = compare(value%numeric, items(j)%numeric) == 0
+    class is (string_view)
+      if (items(j)%tag /= string_tag) return
+      ok = same_text(v%value, items(j)%text)
+    class is (number_view)
+      if (items(j)%tag /= number_tag) return
+      ok = compare(v%value, items(j)%numeric) == 0
     end select
   end function equal_entry
 
@@ -267,7 +290,7 @@ contains
   ! hashes and zero-based positions instead. Revisit a previous item only
   ! on a hash match and confirm equality with the const/enum comparison.
   subroutine find_duplicate(value, count, first, second)
-    class(instance_view), intent(in) :: value
+    class(array_view), intent(in) :: value
     integer(int64), intent(in) :: count
     integer(int64), intent(out) :: first, second
 
@@ -328,28 +351,39 @@ contains
     class(instance_view), pointer :: item
     integer(int64) :: part
     real(real64) :: r
+    logical :: array
 
-    h = value%tag
-    select case(value%tag)
-    case(bool_tag)
-      if (value%boolean) h = h+1
-    case(number_tag)
+    select type (v => value)
+    class is (null_view)
+      h = null_tag
+    class is (boolean_view)
+      h = bool_tag
+      if (v%value) h = h+1
+    class is (number_view)
+      h = number_tag
       ! Normalize mixed numeric storage and signed zero. Rounding large
       ! integers here is harmless because compare checks the original values.
-      if (value%numeric%integral_storage) then
-        r = real(value%numeric%i,real64)
+      if (v%value%integral_storage) then
+        r = real(v%value%i,real64)
       else
-        r = value%numeric%r
+        r = v%value%r
       end if
       if (r /= 0) h = modulo(transfer(r,h),modulus)
-    case(string_tag)
-      h = text_hash(value%text)
-    case(array_tag,object_tag)
-      call value%begin(it)
+    class is (string_view)
+      h = text_hash(v%value)
+    class is (container_view)
+      select type (v)
+      class is (array_view)
+        array = .true.
+      class default
+        array = .false.
+      end select
+      h = merge(array_tag,object_tag,array)
+      call v%begin(it)
       do while (.not.it%at_end())
         item => it%value()
         part = value_hash(item)
-        if (value%tag == array_tag) then
+        if (array) then
           h = mod(65599*h+part,modulus)
         else
           h = mod(h+(text_hash(it%name())+1)*(part+1),modulus)

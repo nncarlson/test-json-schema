@@ -6,7 +6,7 @@ submodule (json_schema:compile_impl) compile_node_impl
   use iso_fortran_env, only: int64
   use ieee_arithmetic, only: ieee_is_finite
   use json, only: json_value, json_string, json_boolean, json_object, json_object_iterator, json_array, json_array_iterator
-  use json_instance, only: json_view
+  use json_instance, only: dom_views
   use schema_paths, only: token, index_token, lookup
   use schema_uri, only: anchor_name
   use schema_operands, only: capture, compare, get_number, factor_integer
@@ -16,6 +16,7 @@ contains
 
   module procedure compile_node
 
+    type(dom_views), target :: operand_view
     type(json_object_iterator) :: it
     character(:), allocatable :: key, path
     integer :: k, parent, child
@@ -164,12 +165,12 @@ contains
           call compile_array(key, it%value(), node%array, builder, source, path, errmsg)
         case ('const!')
           allocate(node%constant)
-          call capture(json_view(it%value()), node%constant)
+          call capture(operand_view%get(it%value()), node%constant)
         case ('enum!')
           select type (v => it%value())
           type is (json_array)
             allocate(node%choices)
-            call capture(json_view(v), node%choices)
+            call capture(operand_view%get(v), node%choices)
           class default
             errmsg = compilation_error('schema/enum', source, path, &
                 'Expected an array of possible values')

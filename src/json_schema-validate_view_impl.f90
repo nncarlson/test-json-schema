@@ -2,7 +2,7 @@ submodule (json_schema) validate_view_impl
 
   use iso_fortran_env, only: int8, int64, logical_kinds
   use ieee_arithmetic, only: ieee_is_finite
-  use schema_instance, only: child_iterator, null_tag, bool_tag, number_tag, string_tag, array_tag, object_tag
+  use schema_instance, only: child_iterator, null_view, boolean_view, number_view, string_view, array_view, object_view
   use schema_paths, only: token, index_token, lookup
   use schema_operands, only: compare, divisible, equal, contains_value, find_duplicate
   implicit none
@@ -29,22 +29,7 @@ submodule (json_schema) validate_view_impl
   type, extends(validation_result) :: evaluation_result
   end type
 
-  ! name_view is a private helper for evaluating "propertyNames".
-  ! The iterator returns a member name as a Fortran character string.
-  ! name_view presents that string to evaluate_instance as an instance_view.
-  type, extends(instance_view) :: name_view
-  contains
-    procedure :: begin => begin_name
-  end type
-
 contains
-
-  ! Type-bound procedure for name_view.
-  ! A name is always a scalar, so it has no children to iterate over.
-  subroutine begin_name(this, it)
-    class(name_view), intent(in) :: this
-    class(child_iterator), allocatable, intent(out) :: it
-  end subroutine begin_name
 
   module procedure validate_view
 
@@ -74,16 +59,15 @@ contains
 
   integer function failed_bound(value, rules) result(failed)
 
-    class(instance_view), intent(in) :: value
+    type(number), intent(in) :: value
     type(numeric_rules), intent(in) :: rules
 
     integer :: k, order
 
     failed = 0
-    if (value%tag /= number_tag) return
     do k=1, size(bound_names)
       if (.not.rules%present(k)) cycle
-      order = compare(value%numeric, rules%bound(k))
+      order = compare(value, rules%bound(k))
       select case (k)
       case (minimum)
         if (order < 0) failed = k
@@ -151,12 +135,18 @@ contains
         call check_assertions(rules, current, value, context%path, result)
         if (allocated(result%error)) exit
 
-        select case (value%tag)
-        case (object_tag)
-          if (allocated(node%object)) call evaluate_object(rules, node, value, context%path, result)
-        case (array_tag)
-          if (allocated(node%array)) call evaluate_array(rules, node, value, context%path, result)
-        end select
+        if (allocated(node%object)) then
+          select type (value)
+          class is (object_view)
+            call evaluate_object(rules, node, value, context%path, result)
+          end select
+        end if
+        if (allocated(node%array)) then
+          select type (value)
+          class is (array_view)
+            call evaluate_array(rules, node, value, context%path, result)
+          end select
+        end if
         result%is_valid = .not.allocated(result%error)
         if (.not.result%is_valid) exit
 
@@ -168,14 +158,17 @@ contains
 
         ! All triggered schemas apply to this object at its current path.
         ! A dependency does not claim the trigger for additionalProperties.
-        if (value%tag == object_tag .and. allocated(node%dependent_schemas)) then
-          associate (map => node%dependent_schemas)
-            do j=1,size(map%names)
-              if (.not.value%mapped(map%names(j)%text)) cycle
-              call evaluate_node(rules, map%children(j), value, context, result)
-              if (.not.result%is_valid) exit
-            end do
-          end associate
+        if (allocated(node%dependent_schemas)) then
+          select type (value)
+          class is (object_view)
+            associate (map => node%dependent_schemas)
+              do j=1,size(map%names)
+                if (.not.value%mapped(map%names(j)%text)) cycle
+                call evaluate_node(rules, map%children(j), value, context, result)
+                if (.not.result%is_valid) exit
+              end do
+            end associate
+          end select
           if (.not.result%is_valid) exit
         end if
         if (allocated(node%composition)) then
@@ -399,20 +392,23 @@ contains
         end if
         if (allocated(result%error)) return
         if (allocated(node%numeric)) then
-          k = failed_bound(value, node%numeric)
-          if (k /= 0) then
-            key = trim(bound_names(k))
-            result%error = diagnostic('invalid', key, source, node%pointer//'/'//key, path, &
-                'Numeric bound violated')
-            return
-          end if
-          if (value%tag == number_tag .and. allocated(node%numeric%divisor)) then
-            if (.not.divisible(value%numeric, node%numeric%divisor)) then
-              result%error = diagnostic('invalid', 'multipleOf', source, node%pointer//'/multipleOf', path, &
-                  'Value is not an integer multiple of the divisor')
+          select type (v => value)
+          class is (number_view)
+            k = failed_bound(v%value, node%numeric)
+            if (k /= 0) then
+              key = trim(bound_names(k))
+              result%error = diagnostic('invalid', key, source, node%pointer//'/'//key, path, &
+                  'Numeric bound violated')
               return
             end if
-          end if
+            if (allocated(node%numeric%divisor)) then
+              if (.not.divisible(v%value, node%numeric%divisor)) then
+                result%error = diagnostic('invalid', 'multipleOf', source, node%pointer//'/multipleOf', path, &
+                    'Value is not an integer multiple of the divisor')
+                return
+              end if
+            end if
+          end select
         end if
         if (allocated(node%constant)) then
           if (.not.equal(value, node%constant)) then
@@ -427,9 +423,13 @@ contains
                 'Value is outside enumeration')
         end if
         if (allocated(result%error)) return
-        if (value%tag == string_tag .and. allocated(node%string_length)) &
-            call check_size(node%string_length, code_points(value%text), 'Length', &
+        if (allocated(node%string_length)) then
+          select type (v => value)
+          class is (string_view)
+            call check_size(node%string_length, code_points(v%value), 'Length', &
                 source, node%pointer, path, result)
+          end select
+        end if
       end associate
     end associate
 
@@ -444,24 +444,24 @@ contains
     logical, intent(in) :: allowed(:)
 
     matches_type = .false.
-    select case (value%tag)
-    case (number_tag)
-      if (value%numeric%integral_storage) then
+    select type (v => value)
+    class is (number_view)
+      if (v%value%integral_storage) then
         matches_type = allowed(integer_id) .or. allowed(number_id)
       else
-        associate (r => value%numeric%r)
+        associate (r => v%value%r)
           if (ieee_is_finite(r)) matches_type = allowed(number_id) .or. (allowed(integer_id) .and. r == aint(r))
         end associate
       end if
-    case (bool_tag)
+    class is (boolean_view)
       matches_type = allowed(boolean_id)
-    case (string_tag)
+    class is (string_view)
       matches_type = allowed(string_id)
-    case (null_tag)
+    class is (null_view)
       matches_type = allowed(null_id)
-    case (object_tag)
+    class is (object_view)
       matches_type = allowed(object_id)
-    case (array_tag)
+    class is (array_view)
       matches_type = allowed(array_id)
     end select
   end function matches_type
@@ -526,7 +526,7 @@ contains
 
     type(graph), intent(in) :: rules
     type(schema_node), intent(in) :: node
-    class(instance_view), intent(in) :: value
+    class(object_view), intent(in) :: value
     character(*), intent(in) :: path
     type(evaluation_result), intent(inout) :: result
 
@@ -535,7 +535,7 @@ contains
     integer :: j, k, child
     integer(int64) :: count
     character(:), allocatable, target :: key
-    type(name_view) :: name
+    type(string_view) :: name
     type(evaluation_context) :: member
 
     associate (obj => node%object, source => rules%resources(node%resource_id)%source)
@@ -574,8 +574,8 @@ contains
           if (j /= 0) child = obj%properties%children(j)
         end if
         if (obj%property_names /= 0) then
-          name%tag = string_tag
-          name%text => key
+          ! Apply the name schema to the borrowed key before reading its value.
+          name%value => key
           call evaluate_instance(rules, obj%property_names, name, path//token(key), member, result)
           if (allocated(result%error)) then
             result%error%message = result%error%message//' (property name)'
@@ -605,7 +605,7 @@ contains
 
     type(graph), intent(in) :: rules
     type(schema_node), intent(in) :: node
-    class(instance_view), intent(in) :: value
+    class(array_view), intent(in) :: value
     character(*), intent(in) :: path
     type(evaluation_result), intent(inout) :: result
 
