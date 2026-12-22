@@ -10,7 +10,7 @@
   keep several such arrays alive at once. Siblings reuse the storage.
 
   Compare the current flags with a stack of active node indices per
-  instance location. A stack would allow `evaluate_same` to restore the
+  instance location. A stack would allow `evaluate_node` to restore the
   entry depth on return without retracing reference chains, but membership
   checks would take linear time. Also consider 8-bit flags if supported
   across the compiler toolchains.
@@ -19,3 +19,28 @@
   large schemas, deeply nested instances and long reference chains.
   Verify that cycles at the same location are still detected and that
   sibling branches and recursive descent can revisit a node.
+
+- [ ] Revisit how `instance_view` represents JSON value types. Compare the
+  current tag and scalar components with a Fortran type hierarchy for
+  JSON values. Consider representation-specific extensions of object and
+  array views that implement `begin` for each adapter.
+
+  Compare type safety, storage and code clarity. Check whether iterators
+  can reuse views efficiently when successive values have different types.
+
+## Possible features
+
+- [ ] Consider allowing schema authors to supply custom validation messages
+  for a schema node or individual keywords. See Ajv's
+  [`errorMessage` extension](https://ajv.js.org/packages/ajv-errors.html)
+  for an example.
+
+  Fall back to generated messages and preserve the diagnostic code,
+  schema location and instance location. Keep runtime errors unchanged.
+
+- [ ] Consider using schema annotations to generate input panels and
+  reference documentation. For example, a UI could use `title` for field
+  labels, `description` for tooltips and `default` for suggested values.
+
+  Compare reading the original schema DOM with retaining annotations in
+  the compiled schema and exposing them through an introspection API.

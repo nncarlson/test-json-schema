@@ -293,7 +293,7 @@ if (allocated(errmsg)) error stop errmsg
 call json_from_file('input.json',input,errmsg)
 if (allocated(errmsg)) error stop errmsg
 call schema%validate(input,result)
-if (.not.result%valid) print *, result%message('input.json')
+if (.not.result%valid()) print *, result%message('input.json')
 ```
 
 The vendored `json` module provides `json_from_file(filename, value, errmsg)`.
@@ -320,7 +320,7 @@ Validation reads the compiled graph and returns an independent result.
 The optional argument to `result%message(instance)` labels the input and
 defaults to `instance`. The structured diagnostics are private.
 
-| Outcome | `result%valid` | `result%failed()` | `result%message()` |
+| Outcome | `result%valid()` | `result%failed()` | `result%message()` |
 | --- | --- | --- | --- |
 | Valid | true | false | Empty string |
 | Invalid | false | false | Violations and their locations |
@@ -397,7 +397,7 @@ subroutine init(params, schema, result)
   type(validation_result), intent(out) :: result
 
   call schema%validate(petaca_instance(params), result)
-  if (.not.result%valid) return
+  if (.not.result%valid()) return
 
   ! Extract parameters, supply defaults and check application-specific relationships.
 end subroutine init

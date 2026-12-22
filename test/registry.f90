@@ -36,7 +36,7 @@ program registry_test
   call json_from_string('{"value":-1}',doc,stat,msg)
   if (stat /= 0) error stop 12
   call schema%validate(doc,result)
-  if (result%valid) error stop 13
+  if (result%valid()) error stop 13
   if (index(result%message(),'core/value.json#/minimum ') == 0) error stop 14
   if (index(result%message(),'instance#/value') /= 1) error stop 15
 
@@ -58,11 +58,11 @@ program registry_test
   call json_from_string('[{"a":[{}]}]',doc,stat,msg)
   if (stat /= 0) error stop 20
   call schema%validate(doc,result)
-  if (.not.result%valid) error stop 21
+  if (.not.result%valid()) error stop 21
   call json_from_string('[{"a":[false]}]',doc,stat,msg)
   if (stat /= 0) error stop 22
   call schema%validate(doc,result)
-  if (result%valid) error stop 23
+  if (result%valid()) error stop 23
   if (index(result%message(),'https://example.org/b#') == 0 .or. index(result%message(),'instance#/0/a/0') /= 1) error stop 24
   ! Registration copies both name lists and schema links. Dependencies
   ! must still work after the registry has been released.

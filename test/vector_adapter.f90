@@ -91,19 +91,19 @@ program test_vector_adapter
   if (allocated(error)) error stop 2
 
   call schema%validate(vector_instance(data), result)
-  if (.not.result%valid) error stop 3
+  if (.not.result%valid()) error stop 3
   data(2) = -1
   call schema%validate(vector_instance(data), result)
-  if (result%valid) error stop 4
+  if (result%valid()) error stop 4
   if (result%failed() .or. index(result%message(),'instance#/1') == 0) error stop 5
   call registry%register('unique.json','{"uniqueItems":true}',error)
   if (allocated(error)) error stop 6
   call schema%from_registry(registry,'unique.json',error)
   if (allocated(error)) error stop 7
   call schema%validate(vector_instance(data),result)
-  if (.not.result%valid) error stop 8
+  if (.not.result%valid()) error stop 8
   data(3) = data(2)
   call schema%validate(vector_instance(data),result)
-  if (result%valid .or. result%failed()) error stop 9
+  if (result%valid() .or. result%failed()) error stop 9
   if (index(result%message(),'indices 1 and 2') == 0) error stop 10
 end program

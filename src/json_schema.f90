@@ -15,20 +15,26 @@ module json_schema
   character(7), parameter :: names(*) = [character(7) :: 'array','boolean','integer','null','number','object','string']
   integer, parameter :: array_id=1, boolean_id=2, integer_id=3, null_id=4, number_id=5, object_id=6, string_id=7
 
-  ! A diagnostic describes a single assertion, branch match or runtime
-  ! failure. Only validation needs to retain these individual records.
+  ! A VALIDATION_RESULT uses diagnostics for its primary error and supporting details.
   type diagnostic
-    character(:), allocatable :: category, code, source, schema_pointer, instance_pointer, message
+    character(:), allocatable :: category          ! 'invalid', 'runtime' or 'match'
+    character(:), allocatable :: code              ! schema keyword or runtime error code
+    character(:), allocatable :: source            ! schema document label
+    character(:), allocatable :: schema_pointer    ! JSON Pointer (RFC 6901) to the schema rule
+    character(:), allocatable :: instance_pointer  ! JSON Pointer (RFC 6901) to the input value
+    character(:), allocatable :: message           ! human-readable explanation
   end type
 
-  ! Each validation owns its outcome. A false valid flag can mean either
-  ! an invalid instance or an evaluation failure, distinguished by failed().
+  ! The result of validating an instance against a compiled schema.
+  ! If valid() is false, failed() distinguishes an evaluation failure
+  ! from an invalid instance.
   type validation_result
     private
-    logical, public :: valid = .false.
+    logical :: is_valid = .false.
     type(diagnostic), allocatable :: error
     type(diagnostic), allocatable :: details(:)  ! composition branches in schema order
   contains
+    procedure :: valid
     procedure :: failed
     procedure :: message
   end type
@@ -269,6 +275,13 @@ module json_schema
   end interface
 
 contains
+
+  pure logical function valid(this)
+    class(validation_result), intent(in) :: this
+
+    valid = this%is_valid
+  end function valid
+
 
   ! Runtime failures prevent an answer to the validation question.
   logical function failed(this)

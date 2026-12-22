@@ -84,9 +84,10 @@ compiled_schema                         (public)
 
 validation_result                       (public)
 │
-├── valid : logical
+├── valid()
 ├── failed()
 ├── message([instance])
+├── is_valid : logical                  [private]
 ├── details(:) : diagnostic             [private, allocatable]
 └── error : diagnostic                  [private, allocatable]
     ├── category         : character(:)
@@ -305,6 +306,17 @@ constructs the view internally. Neither the graph nor the result retains
 the view.
 
 ### Evaluation state
+
+`evaluate_instance` sets the input path at the root or on descent into
+a member or array element. It calls `evaluate_node` to apply the schema
+at that location. Every node goes through the same sequence.
+
+1. `check_assertions` checks the value without descending into its children.
+2. `evaluate_object` or `evaluate_array` handles any container rules,
+   calling `evaluate_instance` for the children that need validation.
+3. Keywords such as `allOf` apply other schemas through `evaluate_node`
+   with the current context. A `$ref` continues the loop in `evaluate_node`
+   so long reference chains do not grow the call stack.
 
 Two types are local to `validate_view_impl`.
 

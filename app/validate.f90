@@ -64,7 +64,7 @@ program validate
     call json_from_file(filename,input,errmsg)
     call check_error()
     call schema%validate(input,result)
-    if (.not.result%valid) then
+    if (.not.result%valid()) then
       write(error_unit,'(a)') result%message(filename)
       if (result%failed()) stop 2
       stop 1
